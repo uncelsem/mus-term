@@ -74,6 +74,7 @@ pub struct App {
     pub loaded_lyrics_track: Option<TrackId>,
     pub lyrics_scroll: usize,
     pub view_mode: PlayerView,
+    tab_views: [PlayerView; 3],
     pub zen_hands: bool,
 
     pub library_rx: Receiver<LibraryEvent>,
@@ -193,6 +194,7 @@ impl App {
             loaded_lyrics_track: None,
             lyrics_scroll: 0,
             view_mode: PlayerView::Split,
+            tab_views: [PlayerView::Split; 3],
             library_rx: crossbeam_channel::never(),
             scan_cancel: Arc::new(AtomicBool::new(false)),
             scanning: false,
@@ -320,9 +322,14 @@ impl App {
         }
 
         // Downloads, helper installation and station discovery run on the auxiliary lane.
+        let mut refresh_library = false;
         while let Ok(res) = self.stream_res_rx.try_recv() {
             match res {
                 StreamResult::YtDownload { generation, result } => {
+                    // A completed download changes the library even if the account changed.
+                    if let Ok((_, folder)) = &result {
+                        refresh_library |= self.roots.iter().any(|root| folder.starts_with(root));
+                    }
                     if generation == self.ytm.session_generation {
                         match result {
                             Ok((title, path)) => {
@@ -366,6 +373,9 @@ impl App {
                     self.set_status(message);
                 }
             }
+        }
+        if refresh_library {
+            self.start_library_scan();
         }
 
         if let Some((_, ts)) = &self.status_msg
@@ -690,10 +700,7 @@ impl App {
         };
         self.roots = roots;
         self.persist_library_roots();
-        self.tracks_by_id.clear();
-        self.local_rows.clear();
-        self.selected_idx = 0;
-        self.list_scroll = 0;
+        self.reset_local_library();
         self.close_folder_picker();
         self.close_settings();
         self.start_library_scan();
@@ -717,12 +724,17 @@ impl App {
     }
 
     pub fn switch_tab(&mut self, tab: SourceTab) {
+        let previous_tab = self.active_tab;
         self.hitboxes.invalidate();
+        self.tab_views[previous_tab as usize] = self.view_mode;
+        self.view_mode = self.tab_views[tab as usize];
         self.active_tab = tab;
         self.search_focused = false;
         if tab == SourceTab::YouTube {
-            self.ytm.expanded = false;
-            self.show_split();
+            if previous_tab == tab {
+                self.ytm.expanded = false;
+                self.show_split();
+            }
             self.start_ytm_browser();
         }
         if tab == SourceTab::Radio && !self.radio_loaded_once && !self.radio_busy {

@@ -154,15 +154,22 @@ impl LocalState {
 }
 
 impl App {
+    pub(super) fn reset_local_library(&mut self) {
+        self.tracks_by_id.clear();
+        self.local.directories.clear();
+        self.local.playlist_files.clear();
+        self.local.navigation.clear();
+        self.local.imported.clear();
+        self.local_rows.clear();
+        self.selected_idx = 0;
+        self.list_scroll = 0;
+    }
+
     pub(super) fn start_library_scan(&mut self) {
         self.scan_cancel.store(true, Ordering::Relaxed);
         self.scan_cancel = Arc::new(AtomicBool::new(false));
         self.local.generation += 1;
         self.local.scan_ids.clear();
-        self.local.directories.clear();
-        self.local.playlist_files.clear();
-        self.local.navigation.clear();
-        self.local.imported.clear();
         self.scanned_count = 0;
         self.scanning = !self.roots.is_empty();
         self.reindex_library();
@@ -188,8 +195,9 @@ impl App {
         }
         match event.update {
             ScanUpdate::CacheLoaded(tracks) => {
-                self.tracks_by_id
-                    .extend(tracks.into_iter().map(|track| (track.id, track)));
+                for track in tracks {
+                    self.tracks_by_id.entry(track.id).or_insert(track);
+                }
             }
             ScanUpdate::Batch(batch) => {
                 for track in batch.tracks {
@@ -569,6 +577,52 @@ mod tests {
     use crate::config::AppConfig;
     use crate::core::library::{ScanBatch, tests::TestLibrary};
     use std::fs;
+
+    #[test]
+    fn finished_youtube_download_refreshes_the_library_without_leaving_the_current_folder() {
+        let fixture = TestLibrary::new();
+        let existing = fixture.track("Mix/Existing.mp3");
+        let (mut app, _, _) = App::for_test(AppConfig::default());
+        app.roots = vec![fixture.0.clone()];
+        app.tracks_by_id.insert(existing.id, existing.clone());
+        app.reindex_library();
+        app.switch_local_view(LocalView::Folders);
+        app.enter_local(LocalLocation::Folder(fixture.0.join("Mix")));
+
+        app.switch_tab(SourceTab::YouTube);
+        let downloaded = fixture.track("Downloaded.m4a");
+        let also_downloaded = fixture.track("Also downloaded.webm");
+        let (results, receiver) = bounded(2);
+        app.stream_res_rx = receiver;
+        for (generation, track) in [
+            (app.ytm.session_generation, &downloaded),
+            (app.ytm.session_generation - 1, &also_downloaded),
+        ] {
+            results
+                .send(crate::core::stream::youtube::StreamResult::YtDownload {
+                    generation,
+                    result: Ok((track.title.clone(), fixture.0.clone())),
+                })
+                .unwrap();
+        }
+        app.switch_tab(SourceTab::Local);
+        app.tick(0.0);
+        assert_eq!(app.local.generation, 1);
+        while app.scanning {
+            let event = app
+                .library_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("library scan should finish");
+            assert!(app.apply_library_event(event));
+            app.reindex_library();
+        }
+
+        assert_eq!(app.local.depth(), 1);
+        assert_eq!(app.visible_ids, [existing.id]);
+        app.go_up_local();
+        assert!(app.visible_ids.contains(&downloaded.id));
+        assert!(app.visible_ids.contains(&also_downloaded.id));
+    }
 
     #[test]
     fn all_tracks_deduplication_does_not_hide_folder_playlist_copies() {

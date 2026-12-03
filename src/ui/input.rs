@@ -440,6 +440,35 @@ mod tests {
     }
 
     #[test]
+    fn source_switch_restores_the_youtube_browser_or_player_view() {
+        let (mut app, _, _) = App::for_test(AppConfig::default());
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(app.view_mode, PlayerView::CoverLyrics);
+
+        press(&mut app, KeyCode::Char('2'));
+        assert!(app.showing_ytm());
+        press(&mut app, KeyCode::Tab);
+        assert!(!app.showing_ytm());
+        assert_eq!(app.view_mode, PlayerView::Split);
+
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(app.view_mode, PlayerView::CoverLyrics);
+        press(&mut app, KeyCode::Char('2'));
+        assert!(!app.showing_ytm());
+        assert_eq!(app.view_mode, PlayerView::Split);
+
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Char('3'));
+        assert_eq!(app.view_mode, PlayerView::Split);
+        press(&mut app, KeyCode::Char('2'));
+        assert_eq!(app.view_mode, PlayerView::CoverLyrics);
+
+        press(&mut app, KeyCode::Char('2'));
+        assert!(app.showing_ytm());
+        assert_eq!(app.view_mode, PlayerView::Split);
+    }
+
+    #[test]
     fn tab_f_russian_f_and_click_follow_the_same_view_cycle() {
         let (mut app, _commands, _events) = App::for_test(AppConfig::default());
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
