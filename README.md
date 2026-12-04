@@ -1,37 +1,37 @@
-# music-cli
+# mus-term
 
-Быстрый портативный Hi-Res аудиоплеер для терминала (Windows и Linux) на Rust (`ratatui` + `symphonia` + `cpal` / `wasapi` + `rustfft`).
+**mus-term** — музыкальный плеер для терминала на Rust: локальная Hi-Res библиотека, SoundCloud, YouTube Music и интернет-радио в одном бинарнике для Linux и Windows. Обложки рисуются прямо в терминале, рядом визуализатор и караоке-текст, а интерфейс сам подстраивается под цветовую тему твоего терминала.
 
-![music-cli demo](assets/demo.gif)
+![mus-term](assets/demo.gif)
 
 ## Установка одной командой
 
 ### Linux: Arch, Debian, Ubuntu, Fedora (x86_64 и aarch64)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/uncelsem/mus-term/main/install.sh | sh
 ```
 
 Скрипт скачивает готовый бинарник из последнего релиза в `~/.local/bin/music`, при необходимости ставит звуковую библиотеку ALSA (`alsa-lib` на Arch, `libasound2` на Debian, спросит пароль `sudo`) и добавляет `~/.local/bin` в `PATH`. Если `curl` нет (чистый Debian), то же самое через `wget`:
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/uncelsem/mus-term/main/install.sh | sh
 ```
 
 ### Arch Linux (пакет pacman)
 
-К релизам с тегом, созданным вручную (например `v0.5.0`), прикладывается пакет `music-cli-*-x86_64.pkg.tar.zst`: скачай его со [страницы релизов](https://github.com/uncelsem/musice-cli/releases/latest) и установи через `sudo pacman -U ./music-cli-*.pkg.tar.zst`. Пакет основан на вкладе https://github.com/Namilsk.
+К релизам с тегом, созданным вручную (например `v0.5.0`), прикладывается пакет `mus-term-*-x86_64.pkg.tar.zst`: скачай его со [страницы релизов](https://github.com/uncelsem/mus-term/releases/latest) и установи через `sudo pacman -U ./mus-term-*.pkg.tar.zst`. Пакет основан на вкладе https://github.com/Namilsk.
 
 ### Windows (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/uncelsem/mus-term/main/install.ps1 | iex
 ```
 
 ### Windows (CMD / Командная строка)
 
 ```cmd
-powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.ps1 | iex"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/uncelsem/mus-term/main/install.ps1 | iex"
 ```
 
 Повторный запуск той же команды обновляет плеер до последней версии. Релиз публикуется автоматически после каждого изменения в ветке `main`.
@@ -57,7 +57,7 @@ music
 
 ```sh
 cargo build --release --locked
-cp target/release/term-player ~/.local/bin/music
+cp target/release/mus-term ~/.local/bin/music
 ```
 
 ## Возможности
@@ -69,6 +69,8 @@ cp target/release/term-player ~/.local/bin/music
   - **YouTube Music (`2`):** полноэкранный каталог с обложками, поиск треков и альбомов, кнопка **«Моя волна»** с автопродолжением, быстрый запуск, стрим с перемоткой (HTTP Range + LRU), скачивание трека (`D`), автоустановка `yt-dlp` одной кнопкой (`I`), вход в аккаунт через Настройки (`O` — импорт cookies из браузера / `cookies.txt` или OAuth по коду) и управление коллекциями (`F5`).
   - **SoundCloud (`4`):** поиск треков и открытие ссылок на трек, плейлист или профиль прямо через API SoundCloud, без yt-dlp и других внешних программ. Трек скачивается в кэш (до 1 ГБ, старые файлы удаляются сами) и играет с полной перемоткой, следующий трек загружается заранее. **Сердечко `♥`** (клик по `♡` в списке или в плеере, клавиша `L`) сохраняет трек с тегами и обложкой в папку `SoundCloud` внутри библиотеки, и он сразу появляется в локальных треках.
   - **Интернет-радио (`3`):** 21 кураторская станция (включая Radio Paradise FLAC, SomaFM, Nightride FM, Radio Record) + поиск по `radio-browser.info`, ICY-метаданные, избранное (`B`).
+
+- **Цвета из темы терминала:** интерфейс использует палитру терминала (16 ANSI-цветов), поэтому mus-term выглядит родным в Catppuccin, Gruvbox, Nord, Dracula, светлых и тёмных темах. Цвета обложек и визуализатора берутся из картинки трека.
 
 ## Основные клавиши
 
@@ -85,3 +87,7 @@ cp target/release/term-player ~/.local/bin/music
 | `/` | Поиск · `S` / `Shift+S` — сортировка · `Z` / `R` — `⇄` / `↻` |
 | `O` | Настройки (смена папки `C`, выбор ЦАП, WASAPI Shared/Exclusive `M`) |
 | `?` / `Q` | Справка / Выход |
+
+## Благодарности
+
+mus-term основан на [music-cli](https://github.com/noobsera13-hash/music-cli) от noobsera13-hash (лицензия MIT). Пакет для Arch сделан на основе вклада [Namilsk](https://github.com/Namilsk).

@@ -494,7 +494,7 @@ fn load_cover_for_source(track_id: TrackId, source: &TrackSource) -> CoverTextur
 fn load_http_picture(url: &str) -> Option<DynamicImage> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(6)))
-        .user_agent("term-player/0.1")
+        .user_agent("mus-term/0.4")
         .build()
         .new_agent();
     let mut resp = agent.get(url).call().ok()?;

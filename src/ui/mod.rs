@@ -11,6 +11,7 @@ mod sc_view;
 pub mod settings;
 pub mod terminal_graphics;
 pub mod text_input;
+pub mod theme;
 mod ytm_account;
 mod ytm_view;
 pub mod zen_view;
@@ -83,12 +84,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             player_pane::draw(frame, app, cols[1]);
 
             let vlines: Vec<Line> = (0..cols[2].height)
-                .map(|_| {
-                    Line::from(Span::styled(
-                        " │ ",
-                        Style::default().fg(Color::Rgb(42, 46, 56)),
-                    ))
-                })
+                .map(|_| Line::from(Span::styled(" │ ", Style::default().fg(theme::LINE))))
                 .collect();
             frame.render_widget(Paragraph::new(vlines), cols[2]);
 
@@ -98,7 +94,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         // Subtle horizontal separator above footer
         let hline = "─".repeat(sep_area.width as usize);
         frame.render_widget(
-            Paragraph::new(hline).style(Style::default().fg(Color::Rgb(42, 46, 56))),
+            Paragraph::new(hline).style(Style::default().fg(theme::LINE)),
             sep_area,
         );
 
@@ -117,7 +113,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 }
 
 fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
-    let dim = Style::new().fg(Color::Rgb(150, 161, 181));
+    let dim = Style::new().fg(theme::MUTED);
     let tabs = [
         (SourceTab::Local, "1 локальные", 0),
         (SourceTab::YouTube, "2 youtube", 14),
@@ -134,7 +130,7 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         .intersection(area);
         let style = if app.active_tab == tab {
             Style::new()
-                .fg(Color::White)
+                .fg(theme::TEXT)
                 .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         } else {
             dim
@@ -201,8 +197,8 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
                     "ALSA".to_string()
                 }
             });
-        let key = Style::default().fg(Color::Rgb(190, 198, 212));
-        let dim = Style::default().fg(Color::Rgb(100, 108, 122));
+        let key = Style::default().fg(theme::TEXT);
+        let dim = Style::default().fg(theme::DIM);
         Line::from(vec![
             Span::styled("  space", key),
             Span::styled(" пауза  ", dim),
@@ -232,14 +228,14 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
     let popup = centered_rect(64, 68, area);
     frame.render_widget(Clear, popup);
     let rule = "─".repeat(popup.width as usize);
-    let dim = Style::default().fg(Color::Rgb(110, 118, 132));
+    let dim = Style::default().fg(theme::DIM);
     let key = Style::default()
-        .fg(Color::White)
+        .fg(theme::TEXT)
         .add_modifier(Modifier::BOLD);
 
     let lines = vec![
         Line::from(Span::styled(&rule, dim)),
-        Line::from(Span::styled("  term-player — управление", key)),
+        Line::from(Span::styled("  mus-term — управление", key)),
         Line::from(Span::styled(&rule, dim)),
         Line::from(""),
         if tab == SourceTab::YouTube {
@@ -279,9 +275,9 @@ fn draw_folder_picker(frame: &mut Frame, app: &App, area: Rect) {
     let popup = centered_rect(72, 62, area);
     frame.render_widget(Clear, popup);
     let rule = "─".repeat(popup.width as usize);
-    let dim = Style::default().fg(Color::Rgb(110, 118, 132));
+    let dim = Style::default().fg(theme::DIM);
     let key = Style::default()
-        .fg(Color::White)
+        .fg(theme::TEXT)
         .add_modifier(Modifier::BOLD);
     let (before, after) = app
         .folder_input
@@ -304,9 +300,9 @@ fn draw_folder_picker(frame: &mut Frame, app: &App, area: Rect) {
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(before, Style::default().fg(Color::White)),
+            Span::styled(before, Style::default().fg(theme::TEXT)),
             Span::styled("▌", Style::default().fg(Color::Cyan)),
-            Span::styled(after, Style::default().fg(Color::White)),
+            Span::styled(after, Style::default().fg(theme::TEXT)),
         ]),
         Line::from(""),
     ];
@@ -318,11 +314,11 @@ fn draw_folder_picker(frame: &mut Frame, app: &App, area: Rect) {
             let prefix = if is_sel { "  ▸ " } else { "    " };
             let st = if is_sel {
                 Style::default()
-                    .bg(Color::Rgb(28, 34, 46))
+                    .bg(theme::SELECTION)
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::Rgb(175, 185, 200))
+                Style::default().fg(theme::TEXT)
             };
             lines.push(Line::from(Span::styled(format!("{prefix}{label}"), st)));
         }

@@ -2,6 +2,7 @@ use crate::app::App;
 use crate::app::ytm_account::AccountAction;
 use crate::core::types::IconSet;
 use crate::ui::hitboxes::{HitAction, HitLayer};
+use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -82,10 +83,10 @@ impl Row {
         };
         let mut style = Style::default().fg(foreground);
         if matches!(&self.id, RowId::Section(_)) {
-            style = style.fg(Color::White).add_modifier(Modifier::BOLD);
+            style = style.fg(theme::TEXT).add_modifier(Modifier::BOLD);
         }
         if hovered {
-            style = style.bg(Color::Rgb(39, 49, 65));
+            style = style.bg(theme::SELECTION);
         }
         if focused {
             style = style.add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
@@ -382,7 +383,7 @@ pub fn draw_settings_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
     let rows = rows(app);
     let block = Block::bordered()
         .title(" Настройки ")
-        .border_style(Style::default().fg(Color::Rgb(115, 135, 160)));
+        .border_style(Style::default().fg(theme::MUTED));
     let viewport = block.inner(popup);
     app.settings.viewport_height = viewport.height.into();
     let start = app.settings.first_row(&rows);
@@ -652,7 +653,7 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer.cell(active).unwrap().fg, Color::Cyan);
         assert_eq!(buffer.cell(selected).unwrap().fg, Color::LightBlue);
-        assert_eq!(buffer.cell(hovered).unwrap().bg, Color::Rgb(39, 49, 65));
+        assert_eq!(buffer.cell(hovered).unwrap().bg, theme::SELECTION);
         assert!(
             buffer
                 .cell(focus)

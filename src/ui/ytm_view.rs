@@ -7,16 +7,17 @@ use crate::ui::art_widget::AsciiFrameWidget;
 use crate::ui::hitboxes::HitAction;
 use crate::ui::icons::{cells, fit_cells};
 use crate::ui::terminal_graphics::{PlacementRequest, RasterSource, Surface};
+use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-const ACCENT: Color = Color::Rgb(255, 125, 139);
-const DIM: Color = Color::Rgb(150, 161, 181);
-const EDGE: Color = Color::Rgb(56, 64, 82);
-const PLACEHOLDER: Color = Color::Rgb(31, 37, 51);
+const ACCENT: Color = theme::ACCENT_YTM;
+const DIM: Color = theme::MUTED;
+const EDGE: Color = theme::LINE;
+const PLACEHOLDER: Color = theme::PLACEHOLDER;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let home = app.ytm.current.target == BrowseTarget::Home;
@@ -375,7 +376,7 @@ fn draw_card(
             .fg(ACCENT)
             .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
     } else {
-        Style::new().fg(Color::White)
+        Style::new().fg(theme::TEXT)
     };
     let meta = Rect::new(area.x, cover.bottom(), area.width, 2);
     frame.render_widget(

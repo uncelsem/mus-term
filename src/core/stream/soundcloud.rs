@@ -185,7 +185,7 @@ fn fetch_cover(url: &str) -> Option<Vec<u8>> {
     }
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
-        .user_agent("term-player/0.1")
+        .user_agent("mus-term/0.4")
         .build()
         .new_agent();
     let mut response = agent.get(url).call().ok()?;

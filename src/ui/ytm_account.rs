@@ -2,13 +2,14 @@ use crate::app::App;
 use crate::app::ytm_account::{CollectionAction, Dialog, FormKind};
 use crate::core::ytm::model::YtmItem;
 use crate::ui::hitboxes::{HitAction, HitLayer};
+use crate::ui::theme;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-const ACCENT: Color = Color::Rgb(255, 125, 139);
+const ACCENT: Color = theme::ACCENT_YTM;
 const ACTIONS: [(CollectionAction, &str); 7] = [
     (CollectionAction::Library, "Мои плейлисты"),
     (CollectionAction::Likes, "Понравившиеся"),
@@ -281,7 +282,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         } else if row.action.is_none() {
             Style::new().fg(Color::Gray)
         } else {
-            Style::new().fg(Color::White)
+            Style::new().fg(theme::TEXT)
         };
         frame.render_widget(Paragraph::new(row.text).style(style), line);
         if let Some(action) = row.action {

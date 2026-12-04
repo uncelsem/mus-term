@@ -9,15 +9,16 @@ use crate::core::ytm::thumbnails::{LARGE_SIDE, SMALL_SIDE};
 use crate::ui::art_widget::AsciiFrameWidget;
 use crate::ui::hitboxes::HitAction;
 use crate::ui::terminal_graphics::{PlacementRequest, RasterSource, Surface};
+use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-const ACCENT: Color = Color::Rgb(255, 136, 64);
-const DIM: Color = Color::Rgb(150, 161, 181);
-const PLACEHOLDER: Color = Color::Rgb(31, 37, 51);
+const ACCENT: Color = theme::ACCENT_SC;
+const DIM: Color = theme::MUTED;
+const PLACEHOLDER: Color = theme::PLACEHOLDER;
 
 /// Раскладка сетки для области: колонки, ширина ячейки и сторона обложки.
 pub struct GridLayout {
@@ -125,7 +126,7 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
         } else if is_playing {
             Style::new().fg(ACCENT)
         } else {
-            Style::new().fg(Color::White)
+            Style::new().fg(theme::TEXT)
         };
         let (heart, heart_style) = heart_glyph(app.soundcloud.heart(&item.id));
         let marker = if is_playing { "▶ " } else { "" };

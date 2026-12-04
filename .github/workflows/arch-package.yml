@@ -21,29 +21,29 @@ jobs:
       - name: Build and test package as an unprivileged user
         run: |
           useradd --create-home builder
-          install -d -o builder -g builder /tmp/music-cli-arch
-          install -m 644 packaging/arch/PKGBUILD /tmp/music-cli-arch/PKGBUILD
+          install -d -o builder -g builder /tmp/mus-term-arch
+          install -m 644 packaging/arch/PKGBUILD /tmp/mus-term-arch/PKGBUILD
           runuser -u builder -- bash -c '
-            cd /tmp/music-cli-arch
+            cd /tmp/mus-term-arch
             makepkg --noconfirm
           '
       - name: Verify package installation
         run: |
-          pacman -U --noconfirm /tmp/music-cli-arch/*.pkg.tar.zst
+          pacman -U --noconfirm /tmp/mus-term-arch/*.pkg.tar.zst
           test -x /usr/bin/music
-          test -f /usr/share/licenses/music-cli/LICENSE
-          ldd /usr/bin/music > /tmp/music-cli-linked-libraries
-          cat /tmp/music-cli-linked-libraries
-          if grep -F 'not found' /tmp/music-cli-linked-libraries; then
+          test -f /usr/share/licenses/mus-term/LICENSE
+          ldd /usr/bin/music > /tmp/mus-term-linked-libraries
+          cat /tmp/mus-term-linked-libraries
+          if grep -F 'not found' /tmp/mus-term-linked-libraries; then
             exit 1
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: music-cli-arch-x86_64
-          path: /tmp/music-cli-arch/music-cli-*.pkg.tar.zst
+          name: mus-term-arch-x86_64
+          path: /tmp/mus-term-arch/mus-term-*.pkg.tar.zst
           if-no-files-found: error
       - name: Attach package to the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: /tmp/music-cli-arch/music-cli-*.pkg.tar.zst
+          files: /tmp/mus-term-arch/mus-term-*.pkg.tar.zst

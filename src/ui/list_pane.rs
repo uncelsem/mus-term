@@ -4,6 +4,7 @@ use crate::app::soundcloud::Heart;
 use crate::core::types::{SourceTab, format_time_ms};
 use crate::ui::hitboxes::HitAction;
 use crate::ui::icons::fit_cells;
+use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -29,7 +30,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let divider = "─".repeat(chunks[1].width as usize);
     frame.render_widget(
-        Paragraph::new(divider).style(Style::default().fg(Color::Rgb(42, 46, 56))),
+        Paragraph::new(divider).style(Style::default().fg(theme::LINE)),
         chunks[1],
     );
 
@@ -81,25 +82,22 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(before, Style::default().fg(Color::White)),
+            Span::styled(before, Style::default().fg(theme::TEXT)),
             Span::styled("▌", Style::default().fg(Color::Cyan)),
-            Span::styled(after, Style::default().fg(Color::White)),
+            Span::styled(after, Style::default().fg(theme::TEXT)),
         ])
     } else if field.as_str().is_empty() {
-        Line::from(Span::styled(
-            placeholder,
-            Style::default().fg(Color::Rgb(85, 92, 108)),
-        ))
+        Line::from(Span::styled(placeholder, Style::default().fg(theme::DIM)))
     } else {
         Line::from(vec![
             Span::styled("/ ", Style::default().fg(Color::Cyan)),
-            Span::styled(field.as_str(), Style::default().fg(Color::White)),
+            Span::styled(field.as_str(), Style::default().fg(theme::TEXT)),
         ])
     };
 
     frame.render_widget(Paragraph::new(search_line), chunks[0]);
     frame.render_widget(
-        Paragraph::new(right_hint).style(Style::default().fg(Color::Rgb(130, 142, 162))),
+        Paragraph::new(right_hint).style(Style::default().fg(theme::MUTED)),
         chunks[1],
     );
 }
@@ -119,10 +117,10 @@ fn draw_local(frame: &mut Frame, app: &mut App, mut area: Rect) {
         }
         let style = if view == app.local.view {
             Style::default()
-                .fg(Color::White)
+                .fg(theme::TEXT)
                 .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         } else {
-            Style::default().fg(Color::Rgb(130, 142, 162))
+            Style::default().fg(theme::MUTED)
         };
         x = draw_local_link(
             frame,
@@ -223,10 +221,7 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(
             Paragraph::new(vec![
                 Line::from(""),
-                Line::from(Span::styled(
-                    msg,
-                    Style::default().fg(Color::Rgb(100, 108, 122)),
-                )),
+                Line::from(Span::styled(msg, Style::default().fg(theme::DIM))),
             ]),
             area,
         );
@@ -282,27 +277,21 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
 
                 let row_style = if is_selected {
                     Style::default()
-                        .bg(Color::Rgb(28, 34, 46))
-                        .fg(if is_playing {
-                            Color::Cyan
-                        } else {
-                            Color::White
-                        })
+                        .bg(theme::SELECTION)
+                        .fg(if is_playing { Color::Cyan } else { theme::TEXT })
                         .add_modifier(Modifier::BOLD)
                 } else if is_playing {
                     Style::default()
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(Color::Rgb(190, 198, 212))
+                    Style::default().fg(theme::TEXT)
                 };
 
                 let badge_style = if is_selected {
-                    Style::default()
-                        .bg(Color::Rgb(28, 34, 46))
-                        .fg(Color::Rgb(125, 140, 165))
+                    Style::default().bg(theme::SELECTION).fg(theme::MUTED)
                 } else {
-                    Style::default().fg(Color::Rgb(90, 98, 114))
+                    Style::default().fg(theme::DIM)
                 };
 
                 ListItem::new(Line::from(vec![
@@ -327,9 +316,7 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 };
                 let mut style = Style::default().fg(color);
                 if is_selected {
-                    style = style
-                        .bg(Color::Rgb(28, 34, 46))
-                        .add_modifier(Modifier::BOLD);
+                    style = style.bg(theme::SELECTION).add_modifier(Modifier::BOLD);
                 }
                 let prefix = if is_selected { "> " } else { "  " };
                 let label = truncate_width(&format!("{prefix}{marker}{}", row.label), total_w);
@@ -357,10 +344,7 @@ fn draw_radio_list(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(
             Paragraph::new(vec![
                 Line::from(""),
-                Line::from(Span::styled(
-                    msg,
-                    Style::default().fg(Color::Rgb(110, 118, 134)),
-                )),
+                Line::from(Span::styled(msg, Style::default().fg(theme::DIM))),
             ]),
             area,
         );
@@ -409,20 +393,18 @@ fn draw_radio_list(frame: &mut Frame, app: &mut App, area: Rect) {
 
             let row_style = if is_sel {
                 Style::default()
-                    .bg(Color::Rgb(28, 34, 46))
-                    .fg(Color::White)
+                    .bg(theme::SELECTION)
+                    .fg(theme::TEXT)
                     .add_modifier(Modifier::BOLD)
             } else if is_fav {
                 Style::default().fg(Color::Cyan)
             } else {
-                Style::default().fg(Color::Rgb(190, 198, 212))
+                Style::default().fg(theme::TEXT)
             };
             let right_style = if is_sel {
-                Style::default()
-                    .bg(Color::Rgb(28, 34, 46))
-                    .fg(Color::Rgb(130, 145, 170))
+                Style::default().bg(theme::SELECTION).fg(theme::MUTED)
             } else {
-                Style::default().fg(Color::Rgb(90, 98, 114))
+                Style::default().fg(theme::DIM)
             };
 
             ListItem::new(Line::from(vec![
@@ -448,11 +430,11 @@ pub fn heart_glyph(heart: Heart) -> (&'static str, Style) {
         Heart::Saved => (
             "♥",
             Style::default()
-                .fg(Color::Rgb(240, 84, 110))
+                .fg(theme::HEART)
                 .add_modifier(Modifier::BOLD),
         ),
         Heart::Saving => ("…", Style::default().fg(Color::Yellow)),
-        Heart::Empty => ("♡", Style::default().fg(Color::Rgb(120, 128, 146))),
+        Heart::Empty => ("♡", Style::default().fg(theme::DIM)),
     }
 }
 
@@ -474,10 +456,7 @@ fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(
             Paragraph::new(vec![
                 Line::from(""),
-                Line::from(Span::styled(
-                    msg,
-                    Style::default().fg(Color::Rgb(110, 118, 134)),
-                )),
+                Line::from(Span::styled(msg, Style::default().fg(theme::DIM))),
             ])
             .wrap(ratatui::widgets::Wrap { trim: true }),
             area,
@@ -496,7 +475,7 @@ fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(
             Paragraph::new(label).style(
                 Style::default()
-                    .fg(Color::Rgb(150, 161, 181))
+                    .fg(theme::MUTED)
                     .add_modifier(Modifier::BOLD),
             ),
             title,

@@ -92,7 +92,7 @@ pub fn spawn_lyrics_worker() -> (Sender<LyricsRequest>, Receiver<LyricsLoaded>) 
         .spawn(move || {
             let agent = ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(7)))
-                .user_agent("term-player/0.1 (https://github.com/local/term-player)")
+                .user_agent("mus-term/0.4 (https://github.com/uncelsem/mus-term)")
                 .build()
                 .new_agent();
 

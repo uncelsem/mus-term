@@ -5,6 +5,7 @@ use crate::ui::cover_pane::request_cover;
 use crate::ui::hitboxes::HitAction;
 use crate::ui::icons::fit_cells;
 use crate::ui::terminal_graphics::Surface;
+use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -28,7 +29,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         Constraint::Length(11),
     ])
     .split(rows[1]);
-    let muted = Style::new().fg(Color::Rgb(153, 165, 187));
+    let muted = Style::new().fg(theme::MUTED);
     let show_cover = app.config.glyph_palette == GlyphPalette::Pixel
         && app.current_track().is_some()
         && cols[0].width == 4
@@ -39,8 +40,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         rows[0]
     };
     frame.render_widget(
-        Paragraph::new("─".repeat(usize::from(divider.width)))
-            .style(Style::new().fg(Color::Rgb(56, 64, 82))),
+        Paragraph::new("─".repeat(usize::from(divider.width))).style(Style::new().fg(theme::LINE)),
         divider,
     );
     if show_cover {
@@ -66,8 +66,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         }
     } else {
         frame.render_widget(
-            Paragraph::new(" ♪ ")
-                .style(Style::new().fg(Color::LightRed).bg(Color::Rgb(65, 34, 50))),
+            Paragraph::new(" ♪ ").style(Style::new().fg(Color::LightRed).bg(theme::PLACEHOLDER)),
             cols[0],
         );
     }

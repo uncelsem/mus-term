@@ -1,5 +1,5 @@
-# music-cli installer for Windows (PowerShell)
-# Usage: irm https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.ps1 | iex
+# mus-term installer for Windows (PowerShell)
+# Usage: irm https://raw.githubusercontent.com/uncelsem/mus-term/main/install.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 # Without the progress bar Invoke-WebRequest downloads many times faster.
@@ -7,12 +7,13 @@ $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Owner = "uncelsem"
-$Repo = "musice-cli"
+$Repo = "mus-term"
+# The folder keeps its old name so updates replace the existing install.
 $BinDir = Join-Path $env:LOCALAPPDATA "music-cli"
 $ExePath = Join-Path $BinDir "music.exe"
 $DownloadUrl = "https://github.com/$Owner/$Repo/releases/latest/download/music.exe"
 
-Write-Host "Installing music-cli..." -ForegroundColor Cyan
+Write-Host "Installing mus-term..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
 Write-Host "Downloading latest music.exe from GitHub Releases..." -ForegroundColor DarkGray
@@ -37,5 +38,5 @@ if ($env:Path -notlike "*$BinDir*") {
 }
 
 Write-Host ""
-Write-Host "Done! music-cli installed to: $ExePath" -ForegroundColor Green
+Write-Host "Done! mus-term installed to: $ExePath" -ForegroundColor Green
 Write-Host "Open a new terminal (or run right now) and type: music" -ForegroundColor White
