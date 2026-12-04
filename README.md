@@ -7,7 +7,7 @@
 [![Релиз](https://img.shields.io/github/v/release/uncelsem/mus-term?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7)](https://github.com/uncelsem/mus-term/releases/latest)
 [![Сборка](https://img.shields.io/github/actions/workflow/status/uncelsem/mus-term/build.yml?branch=main&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0)](https://github.com/uncelsem/mus-term/actions/workflows/build.yml)
 ![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
-![Linux · Windows](https://img.shields.io/badge/Linux%20%C2%B7%20Windows-x86__64%20%C2%B7%20aarch64-informational)
+![Linux · macOS · Windows](https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-x86__64%20%C2%B7%20arm64-informational)
 [![Лицензия MIT](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-MIT-green)](LICENSE)
 
 ![mus-term](assets/demo.gif)
@@ -20,7 +20,7 @@
 
 Одна команда ставит и обновляет плеер. Запуск — `music`.
 
-**Linux** (Arch, Debian, Ubuntu, Fedora · x86_64 и aarch64):
+**Linux** (Arch, Debian, Ubuntu, Fedora · x86_64 и aarch64) и **macOS** (Apple Silicon и Intel), в Терминале:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/uncelsem/mus-term/main/install.sh | sh
@@ -49,8 +49,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubus
 
 Пакет для pacman прикладывается к релизам с вручную созданным тегом (например `v0.5.0`): скачай `mus-term-*-x86_64.pkg.tar.zst` со [страницы релизов](https://github.com/uncelsem/mus-term/releases) и поставь через `sudo pacman -U ./mus-term-*.pkg.tar.zst`.
 
-Сборка из исходников нужна Rust, `pkg-config` и заголовки ALSA:
+Для сборки из исходников нужны Rust, а на Linux ещё `pkg-config` и заголовки ALSA:
 
+- macOS: Xcode Command Line Tools (`xcode-select --install`) и [rustup](https://rustup.rs)
 - Arch: `sudo pacman -S rust alsa-lib pkgconf`
 - Debian / Ubuntu: `sudo apt install build-essential libasound2-dev pkg-config`
 - Fedora: `sudo dnf install alsa-lib-devel pkgconf-pkg-config`
@@ -62,6 +63,8 @@ cp target/release/mus-term ~/.local/bin/music
 
 </details>
 
+На macOS скачивается универсальный бинарник для Apple Silicon и Intel: звук идёт через CoreAudio, ничего доустанавливать не нужно, `~/.local/bin` добавляется в `PATH` для zsh. Для HD-обложек на Mac подойдут iTerm2, WezTerm или Kitty, в стандартном Терминале обложки рисуются символами.
+
 Linux-установщик кладёт плеер в `~/.local/bin/music`, при необходимости ставит звуковую библиотеку ALSA (спросит пароль `sudo`) и добавляет `~/.local/bin` в `PATH` для bash, zsh и fish. Windows-установщик кладёт `music.exe` в `%LOCALAPPDATA%\music-cli` и добавляет папку в `PATH`.
 
 **Обновление** — та же команда. Новый релиз собирается автоматически после каждого изменения в `main`.
@@ -72,7 +75,7 @@ Linux-установщик кладёт плеер в `~/.local/bin/music`, пр
 
 ### `1` Локальная библиотека
 
-- FLAC, WAV, ALAC, MP3, OGG, Opus, AAC/M4A в исходном качестве до 24 бит / 192 кГц, ресемплинг sinc.
+- FLAC, WAV, ALAC, MP3, OGG, Opus, AAC/M4A в исходном качестве до 24 бит / 192 кГц, ресемплинг sinc. Вывод через ALSA / PipeWire / PulseAudio на Linux, CoreAudio на macOS, WASAPI (включая Exclusive) на Windows.
 - Открой терминал в папке с музыкой и напиши `music`, или передай папку: `music ~/Music`, `music "D:\Music"`.
 - Виды: `F1` все треки (без дублей), `F2` альбомы, `F3` исполнители, `F4` папки как плейлисты. `F5` играет открытую папку с подпапками, читаются `.m3u` и `.m3u8`.
 - Сортировка `S` и `Shift+S`, поиск `/`.

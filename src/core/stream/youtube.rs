@@ -32,7 +32,11 @@ const YT_DLP_RELEASE_URL: &str =
 #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
 const YT_DLP_RELEASE_URL: &str =
     "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux";
-#[cfg(all(not(windows), not(target_os = "linux")))]
+// Universal macOS build: runs on Apple Silicon and Intel without Python.
+#[cfg(target_os = "macos")]
+const YT_DLP_RELEASE_URL: &str =
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
+#[cfg(all(not(windows), not(target_os = "linux"), not(target_os = "macos")))]
 const YT_DLP_RELEASE_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp";
 
 #[derive(Clone)]
