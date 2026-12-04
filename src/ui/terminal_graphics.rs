@@ -1365,8 +1365,11 @@ mod tests {
             let data = encode(protocol, image, CoverMode::StaticGlow, [12; 3]).unwrap();
             let elapsed = start.elapsed();
             eprintln!("{protocol:?}: {elapsed:?}, {} bytes", data.len());
+            // Бюджет рассчитан на релизную сборку; отладочная на загруженной машине CI
+            // кодирует в несколько раз медленнее.
+            let budget = if cfg!(debug_assertions) { 500 } else { 167 };
             assert!(
-                elapsed < Duration::from_millis(167),
+                elapsed < Duration::from_millis(budget),
                 "{protocol:?}: {elapsed:?}"
             );
         }
