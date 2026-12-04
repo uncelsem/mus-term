@@ -5,7 +5,7 @@
 //! когда API отвечает 401/403. Аудио приходит прогрессивным файлом или плейлистом HLS,
 //! сегменты которого склеиваются в один файл.
 
-use super::{ID_PREFIX, is_soundcloud_url, large_artwork, valid_id};
+use super::{FetchError, ID_PREFIX, is_soundcloud_url, large_artwork, valid_id};
 use crate::core::types::YtTrackItem;
 use serde_json::Value;
 use std::fs;
@@ -190,10 +190,7 @@ impl Api {
     fn resolve_url(&self, link: &str) -> Result<Vec<YtTrackItem>, String> {
         let resource = self.json(&format!("{}/resolve", self.api), &[("url", link.trim())])?;
         match resource["kind"].as_str() {
-            Some("track") => match unplayable_reason(&resource) {
-                Some(reason) if resource["media"]["transcodings"].is_array() => Err(reason.into()),
-                _ => Ok(parse_track(&resource).into_iter().collect()),
-            },
+            Some("track") => Ok(parse_track(&resource).into_iter().collect()),
             Some("playlist") => {
                 let stubs = resource["tracks"].as_array().cloned().unwrap_or_default();
                 let missing: Vec<String> = stubs
@@ -218,7 +215,7 @@ impl Api {
                             .as_u64()
                             .and_then(|id| full.get(&id))
                             .unwrap_or(stub);
-                        listable(track).then(|| parse_track(track)).flatten()
+                        parse_track(track)
                     })
                     .collect())
             }
@@ -242,7 +239,7 @@ impl Api {
         item: &YtTrackItem,
         dir: &Path,
         stem: &str,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<PathBuf, FetchError> {
         let id = item
             .id
             .strip_prefix(ID_PREFIX)
@@ -250,10 +247,12 @@ impl Api {
             .ok_or("Некорректный трек SoundCloud")?;
         let track = self.json(&format!("{}/tracks/{id}", self.api), &[])?;
         if let Some(reason) = unplayable_reason(&track) {
-            return Err(reason.into());
+            return Err(FetchError::Unplayable(reason.into()));
         }
         let Some(choice) = choose_transcoding(&track) else {
-            return Err("SoundCloud не отдаёт аудио этого трека".into());
+            return Err(FetchError::Unplayable(
+                "SoundCloud не отдаёт аудио этого трека".into(),
+            ));
         };
         let authorization = track["track_authorization"].as_str().unwrap_or_default();
         let located = self.json(&choice.url, &[("track_authorization", authorization)])?;
@@ -276,7 +275,7 @@ impl Api {
         if result.is_err() {
             let _ = fs::remove_file(&part);
         }
-        result.map(|()| dest)
+        result.map(|()| dest).map_err(FetchError::Failed)
     }
 
     fn fetch_into(&self, url: &str, out: &mut impl Write) -> Result<(), String> {
@@ -365,7 +364,6 @@ fn collection(page: &Value) -> Vec<YtTrackItem> {
         .flatten()
         // В чартах трек вложен в запись вместе с её местом: {"track": {...}, "score": ...}.
         .map(|entry| entry.get("track").unwrap_or(entry))
-        .filter(|track| listable(track))
         .filter_map(parse_track)
         .collect()
 }
@@ -502,11 +500,6 @@ pub(super) fn unplayable_reason(track: &Value) -> Option<&'static str> {
     } else {
         Some("SoundCloud не отдаёт аудио этого трека")
     }
-}
-
-/// Трек из выдачи стоит показывать: форматы неизвестны или среди них есть проигрываемый.
-fn listable(track: &Value) -> bool {
-    track["media"]["transcodings"].as_array().is_none() || unplayable_reason(track).is_none()
 }
 
 fn hls_lines(text: &str) -> impl Iterator<Item = &str> {
@@ -805,8 +798,8 @@ mod tests {
         let titles: Vec<_> = collection(&page).into_iter().map(|t| t.title).collect();
         assert_eq!(
             titles,
-            ["T", "Без форматов"],
-            "зашифрованный трек не попадает в сетку"
+            ["T", "T", "Без форматов"],
+            "зашифрованный трек остаётся в сетке: его сыграет YouTube Music"
         );
     }
 
@@ -894,7 +887,10 @@ mod tests {
         let whole = api.download(&item("6"), &fixture.0, "sc-6").unwrap();
         assert_eq!(fs::read(&whole).unwrap(), b"WHOLE");
         let blocked = api.download(&item("7"), &fixture.0, "sc-7").unwrap_err();
-        assert!(blocked.contains("регионе"));
+        assert!(
+            matches!(&blocked, FetchError::Unplayable(reason) if reason.contains("регионе")),
+            "недоступный трек уходит на YouTube Music, а не считается сбоем"
+        );
         assert!(
             fs::read_dir(&fixture.0).unwrap().all(|entry| !entry
                 .unwrap()

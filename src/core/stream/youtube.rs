@@ -395,6 +395,11 @@ fn runtime_warning(message: &str) -> bool {
         || lower.contains("challenge solving")
 }
 
+/// Поток трека YouTube Music без аккаунта: прямая ссылка, а при необходимости yt-dlp.
+pub(crate) fn resolve_guest(item: &YtTrackItem) -> Result<ResolvedSource, String> {
+    yt_resolve(&innertube::player_agent(), item, false, &Session::Guest)
+}
+
 fn yt_resolve(
     agent: &ureq::Agent,
     item: &YtTrackItem,
@@ -455,7 +460,7 @@ fn yt_resolve(
 
     let Some(bin) = helper else {
         return Err(format!(
-            "{YT_DLP_BIN_NAME} не найден. Нажми I во вкладке YouTube, чтобы скачать."
+            "{YT_DLP_BIN_NAME} не найден. Нажми I во вкладке YouTube или SoundCloud, чтобы скачать."
         ));
     };
 

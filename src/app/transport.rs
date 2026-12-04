@@ -205,6 +205,12 @@ impl App {
         } else {
             "YouTube Music"
         };
+        if soundcloud::is_soundcloud(&item) && matches!(source, TrackSource::HttpVod { .. }) {
+            self.set_status(format!(
+                "«{}» на SoundCloud защищён, играю с YouTube Music",
+                item.title
+            ));
+        }
         let meta = TrackMeta {
             id: entry.track_id,
             source,

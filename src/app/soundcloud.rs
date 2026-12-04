@@ -62,7 +62,7 @@ impl App {
         let request = ScRequest::Search {
             request_id: self.soundcloud.request_id,
             query: query.clone(),
-            save_folder: soundcloud::save_folder(&self.roots),
+            save_root: soundcloud::save_root(&self.roots),
         };
         self.send_soundcloud_request(request, query);
     }
@@ -72,7 +72,7 @@ impl App {
         self.soundcloud.request_id += 1;
         let request = ScRequest::Popular {
             request_id: self.soundcloud.request_id,
-            save_folder: soundcloud::save_folder(&self.roots),
+            save_root: soundcloud::save_root(&self.roots),
         };
         self.send_soundcloud_request(request, POPULAR_TITLE.into());
     }
@@ -99,11 +99,21 @@ impl App {
 
     pub(super) fn handle_soundcloud(&mut self, response: ScResponse) {
         match response {
-            ScResponse::Search { request_id, result } => {
+            ScResponse::Search {
+                request_id,
+                result,
+                from_youtube,
+            } => {
                 if request_id != self.soundcloud.request_id {
                     return;
                 }
                 let state = &mut self.soundcloud;
+                if from_youtube && result.as_ref().is_ok_and(|found| !found.is_empty()) {
+                    state.title = format!(
+                        "{} · нет на SoundCloud, нашлось на YouTube Music",
+                        state.title
+                    );
+                }
                 state.busy = false;
                 state.searched = true;
                 state.selected = 0;
@@ -170,14 +180,15 @@ impl App {
         };
     }
 
+    /// Играющий трек SoundCloud или YouTube Music: у него в плеере есть сердечко.
     pub fn current_soundcloud_track(&self) -> Option<&YtTrackItem> {
         match &self.queue.current()?.source {
-            QueueSource::Ytm(item) if soundcloud::is_soundcloud(item) => Some(item),
+            QueueSource::Ytm(item) => Some(item),
             _ => None,
         }
     }
 
-    /// Сердечко сохраняет трек файлом в папку «SoundCloud» библиотеки.
+    /// Сердечко сохраняет трек файлом в папку «SoundCloud» или «YouTube Music» библиотеки.
     pub fn save_soundcloud_track(&mut self, item: YtTrackItem) {
         if let Some(path) = self.soundcloud.saved.get(&item.id) {
             if path.is_file() {
@@ -191,7 +202,7 @@ impl App {
             self.set_status(format!("Уже сохраняю «{}»…", item.title));
             return;
         }
-        let folder = soundcloud::save_folder(&self.roots);
+        let folder = soundcloud::folder_for(&soundcloud::save_root(&self.roots), &item);
         let title = item.title.clone();
         let id = item.id.clone();
         if self
@@ -279,6 +290,7 @@ mod tests {
         app.handle_soundcloud(ScResponse::Search {
             request_id: request_id - 1,
             result: Ok(vec![]),
+            from_youtube: false,
         });
         assert!(app.soundcloud.busy, "устаревший ответ игнорируется");
         app.handle_soundcloud(ScResponse::Search {
@@ -293,6 +305,7 @@ mod tests {
                     saved: Some(saved),
                 },
             ]),
+            from_youtube: false,
         });
         assert_eq!(app.soundcloud.heart("sc:1"), Heart::Empty);
         assert_eq!(app.soundcloud.heart("sc:2"), Heart::Saved);

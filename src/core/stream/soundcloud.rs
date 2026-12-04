@@ -9,8 +9,10 @@ mod api;
 
 use self::api::Api;
 use crate::config::app_data_dir;
-use crate::core::stream::youtube::ResolvedSource;
+use crate::core::stream::youtube::{ResolvedSource, resolve_guest};
 use crate::core::types::{TrackSource, YtTrackItem};
+use crate::core::ytm::innertube::{self, MusicApi};
+use crate::core::ytm::model::{BrowseTarget, YtmItem};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
@@ -21,11 +23,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
 pub const ID_PREFIX: &str = "sc:";
 pub const SAVE_FOLDER: &str = "SoundCloud";
+pub const YOUTUBE_FOLDER: &str = "YouTube Music";
+const CHUNK_BYTES: u64 = 4 << 20;
 const CACHE_LIMIT_BYTES: u64 = 1 << 30;
 const COVER_LIMIT_BYTES: u64 = 4 << 20;
 const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "opus", "ogg", "aac", "webm", "flac", "wav"];
@@ -105,15 +110,134 @@ fn download_lock(stem: &str) -> Arc<Mutex<()>> {
         .clone()
 }
 
+/// Почему SoundCloud не отдал трек: его нельзя проиграть там (DRM, регион) или сбой.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FetchError {
+    Unplayable(String),
+    Failed(String),
+}
+
+impl From<String> for FetchError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<&str> for FetchError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.into())
+    }
+}
+
+/// Трек SoundCloud; если там его проиграть нельзя, та же песня берётся с YouTube Music.
 pub fn resolve(item: &YtTrackItem) -> Result<ResolvedSource, String> {
-    resolve_in(item, &cache_dir(), download)
+    resolve_with(item, &cache_dir(), download, youtube_fallback)
+}
+
+fn resolve_with(
+    item: &YtTrackItem,
+    dir: &Path,
+    fetch: impl FnOnce(&YtTrackItem, &Path, &str) -> Result<PathBuf, FetchError>,
+    fallback: impl FnOnce(&YtTrackItem) -> Result<ResolvedSource, String>,
+) -> Result<ResolvedSource, String> {
+    match resolve_in(item, dir, fetch) {
+        Ok(resolved) => Ok(resolved),
+        Err(FetchError::Failed(message)) => Err(message),
+        Err(FetchError::Unplayable(reason)) => {
+            fallback(item).map_err(|error| format!("{reason}. YouTube Music: {error}"))
+        }
+    }
+}
+
+/// Находит ту же песню на YouTube Music и оставляет треку название и обложку SoundCloud.
+fn youtube_fallback(item: &YtTrackItem) -> Result<ResolvedSource, String> {
+    let query = format!("{} {}", item.artist, item.title);
+    let candidates = youtube_search(&query)?;
+    let found = best_match(item, &candidates).ok_or("такого трека там нет")?;
+    let mut resolved = resolve_guest(found)?;
+    if let TrackSource::HttpVod { cover_url, .. } = &mut resolved.source
+        && item.thumbnail.is_some()
+    {
+        cover_url.clone_from(&item.thumbnail);
+    }
+    resolved.item = YtTrackItem {
+        duration_ms: resolved.duration_ms.or(item.duration_ms),
+        ..item.clone()
+    };
+    Ok(resolved)
+}
+
+/// Треки из поиска YouTube Music без входа в аккаунт.
+pub fn youtube_search(query: &str) -> Result<Vec<YtTrackItem>, String> {
+    let agent = innertube::agent();
+    let cancelled = AtomicBool::new(false);
+    let page = MusicApi::new(&agent, None, &cancelled)
+        .page(&BrowseTarget::Search(query.trim().to_owned()), None)
+        .map_err(|_| "YouTube Music не отвечает".to_string())?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(page
+        .shelves
+        .into_iter()
+        .flat_map(|shelf| shelf.items)
+        .filter_map(|card| match card {
+            YtmItem::Track { item, .. } => Some(item),
+            YtmItem::Collection { .. } => None,
+        })
+        .filter(|item| seen.insert(item.id.clone()))
+        .collect())
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Доля слов `wanted`, которые встречаются в `found`.
+fn overlap(wanted: &str, found: &str) -> f32 {
+    let wanted = words(wanted);
+    if wanted.is_empty() {
+        return 0.0;
+    }
+    let found = words(found);
+    wanted.iter().filter(|word| found.contains(word)).count() as f32 / wanted.len() as f32
+}
+
+/// Лучшее совпадение по названию, исполнителю и длительности; чужие песни отбрасываются.
+fn best_match<'a>(wanted: &YtTrackItem, candidates: &'a [YtTrackItem]) -> Option<&'a YtTrackItem> {
+    candidates
+        .iter()
+        .filter_map(|candidate| {
+            let title = overlap(
+                &wanted.title,
+                &format!("{} {}", candidate.title, candidate.artist),
+            );
+            if title < 0.5 {
+                return None;
+            }
+            let artist = overlap(
+                &wanted.artist,
+                &format!("{} {}", candidate.artist, candidate.title),
+            );
+            let timing = match (wanted.duration_ms, candidate.duration_ms) {
+                (Some(a), Some(b)) if a.abs_diff(b) <= 8_000 => 1.0,
+                (Some(a), Some(b)) if a.abs_diff(b) > 30_000 => -1.5,
+                _ => 0.0,
+            };
+            Some((title * 2.0 + artist + timing, candidate))
+        })
+        .filter(|(score, _)| *score >= 1.5)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, candidate)| candidate)
 }
 
 fn resolve_in(
     item: &YtTrackItem,
     dir: &Path,
-    fetch: impl FnOnce(&YtTrackItem, &Path, &str) -> Result<PathBuf, String>,
-) -> Result<ResolvedSource, String> {
+    fetch: impl FnOnce(&YtTrackItem, &Path, &str) -> Result<PathBuf, FetchError>,
+) -> Result<ResolvedSource, FetchError> {
     let Some(stem) = cache_stem(item).filter(|_| is_soundcloud_url(&item.webpage_url)) else {
         return Err("Некорректная ссылка SoundCloud".into());
     };
@@ -143,7 +267,7 @@ fn resolve_in(
     })
 }
 
-fn download(item: &YtTrackItem, dir: &Path, stem: &str) -> Result<PathBuf, String> {
+fn download(item: &YtTrackItem, dir: &Path, stem: &str) -> Result<PathBuf, FetchError> {
     API.download(item, dir, stem)
 }
 
@@ -244,8 +368,13 @@ pub fn save_root(roots: &[PathBuf]) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-pub fn save_folder(roots: &[PathBuf]) -> PathBuf {
-    save_root(roots).join(SAVE_FOLDER)
+/// Папка для трека: «SoundCloud» или «YouTube Music» внутри корня библиотеки.
+pub fn folder_for(root: &Path, item: &YtTrackItem) -> PathBuf {
+    root.join(if is_soundcloud(item) {
+        SAVE_FOLDER
+    } else {
+        YOUTUBE_FOLDER
+    })
 }
 
 pub fn file_stem(item: &YtTrackItem) -> String {
@@ -291,7 +420,13 @@ pub fn saved_path(folder: &Path, item: &YtTrackItem) -> Option<PathBuf> {
 }
 
 pub fn save(item: &YtTrackItem, folder: &Path) -> Result<PathBuf, String> {
-    save_with(item, folder, resolve)
+    save_with(item, folder, |item| {
+        if is_soundcloud(item) {
+            resolve(item)
+        } else {
+            resolve_guest(item)
+        }
+    })
 }
 
 fn save_with(
@@ -302,20 +437,36 @@ fn save_with(
     if let Some(path) = saved_path(folder, item) {
         return Ok(path);
     }
-    let TrackSource::Local(cached) = resolve(item)?.source else {
-        return Err("SoundCloud не вернул файл".into());
+    let source = resolve(item)?.source;
+    let ext = match &source {
+        TrackSource::Local(cached) => cached
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("mp3")
+            .to_ascii_lowercase(),
+        TrackSource::HttpVod { ext, .. } if !ext.is_empty() => ext.to_ascii_lowercase(),
+        TrackSource::HttpVod { .. } => "m4a".into(),
+        TrackSource::LiveStream { .. } => return Err("Прямой эфир нельзя сохранить".into()),
     };
-    let ext = cached
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or("mp3")
-        .to_ascii_lowercase();
     fs::create_dir_all(folder)
         .map_err(|error| format!("Не удалось создать {}: {error}", folder.display()))?;
     let dest = folder.join(format!("{}.{ext}", file_stem(item)));
     let temp = folder.join(format!(".{}.{ext}.part", file_stem(item)));
-    fs::copy(&cached, &temp)
-        .and_then(|_| fs::rename(&temp, &dest))
+    let written = match &source {
+        TrackSource::Local(cached) => fs::copy(cached, &temp)
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        TrackSource::HttpVod { url, headers, .. } => download_to(url, headers, &temp),
+        TrackSource::LiveStream { .. } => unreachable!(),
+    };
+    written
+        .and_then(|()| {
+            // Файл с YouTube приходит без тегов: подписываем его как трек из карточки.
+            if !matches!(source, TrackSource::Local(_)) {
+                write_tags(&temp, item);
+            }
+            fs::rename(&temp, &dest).map_err(|e| e.to_string())
+        })
         .map_err(|error| {
             let _ = fs::remove_file(&temp);
             format!("Не удалось сохранить трек: {error}")
@@ -323,15 +474,52 @@ fn save_with(
     Ok(dest)
 }
 
+/// Скачивает аудиофайл по ссылке частями по 4 МБ: так YouTube не урезает скорость.
+fn download_to(url: &str, headers: &[(String, String)], dest: &Path) -> Result<(), String> {
+    let agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(15)))
+        .timeout_recv_body(Some(Duration::from_secs(60)))
+        .build()
+        .new_agent();
+    let mut file = fs::File::create(dest).map_err(|e| e.to_string())?;
+    let mut start = 0u64;
+    loop {
+        let mut request = agent.get(url).header(
+            "Range",
+            &format!("bytes={start}-{}", start + CHUNK_BYTES - 1),
+        );
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let mut response = match request.call() {
+            Ok(response) => response,
+            Err(ureq::Error::StatusCode(416)) if start > 0 => break,
+            Err(_) => return Err("сервер не отдал аудио".into()),
+        };
+        let partial = response.status() == 206;
+        let copied = std::io::copy(&mut response.body_mut().as_reader(), &mut file)
+            .map_err(|_| "загрузка прервалась".to_string())?;
+        start += copied;
+        if !partial || copied < CHUNK_BYTES {
+            break;
+        }
+    }
+    if start == 0 {
+        return Err("сервер отдал пустой файл".into());
+    }
+    Ok(())
+}
+
 pub enum ScRequest {
     Search {
         request_id: u64,
         query: String,
-        save_folder: PathBuf,
+        save_root: PathBuf,
     },
     Popular {
         request_id: u64,
-        save_folder: PathBuf,
+        save_root: PathBuf,
     },
     Save {
         item: YtTrackItem,
@@ -350,6 +538,8 @@ pub enum ScResponse {
     Search {
         request_id: u64,
         result: Result<Vec<ScTrack>, String>,
+        /// На SoundCloud ничего не нашлось, и это результаты YouTube Music.
+        from_youtube: bool,
     },
     Saved {
         item: YtTrackItem,
@@ -372,22 +562,34 @@ pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
                 while let Ok(newer) = search_rx.try_recv() {
                     request = newer;
                 }
-                let (request_id, query, folder) = request;
+                let (request_id, query, root) = request;
+                let mut from_youtube = false;
                 let found = match &query {
-                    Some(query) => search(query),
+                    // Пусто на SoundCloud: ищем ту же фразу на YouTube Music.
+                    Some(query) => match search(query) {
+                        Ok(items) if items.is_empty() && !is_soundcloud_url(query) => {
+                            from_youtube = true;
+                            youtube_search(query)
+                        }
+                        other => other,
+                    },
                     None => popular(),
                 };
                 let result = found.map(|items| {
                     items
                         .into_iter()
                         .map(|item| ScTrack {
-                            saved: saved_path(&folder, &item),
+                            saved: saved_path(&folder_for(&root, &item), &item),
                             item,
                         })
                         .collect()
                 });
                 if responses
-                    .send(ScResponse::Search { request_id, result })
+                    .send(ScResponse::Search {
+                        request_id,
+                        result,
+                        from_youtube,
+                    })
                     .is_err()
                 {
                     break;
@@ -415,14 +617,12 @@ pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
                     ScRequest::Search {
                         request_id,
                         query,
-                        save_folder,
-                    } => search_tx
-                        .send((request_id, Some(query), save_folder))
-                        .is_ok(),
+                        save_root,
+                    } => search_tx.send((request_id, Some(query), save_root)).is_ok(),
                     ScRequest::Popular {
                         request_id,
-                        save_folder,
-                    } => search_tx.send((request_id, None, save_folder)).is_ok(),
+                        save_root,
+                    } => search_tx.send((request_id, None, save_root)).is_ok(),
                     ScRequest::Save { item, save_folder } => {
                         save_tx.send((item, save_folder)).is_ok()
                     }
@@ -497,7 +697,10 @@ pub(crate) mod tests {
         assert_eq!(first.source, TrackSource::Local(cache.join("sc-42.mp3")));
 
         assert_eq!(saved_path(&library, &item), None);
-        let saved = save_with(&item, &library, |item| resolve_in(item, &cache, fetch)).unwrap();
+        let saved = save_with(&item, &library, |item| {
+            resolve_in(item, &cache, fetch).map_err(|error| format!("{error:?}"))
+        })
+        .unwrap();
         assert_eq!(saved, library.join("Artist - Song.mp3"));
         assert_eq!(fs::read(&saved).unwrap(), b"audio");
         assert_eq!(saved_path(&library, &item), Some(saved.clone()));
@@ -510,12 +713,122 @@ pub(crate) mod tests {
         );
     }
 
+    fn yt(id: &str, title: &str, artist: &str, seconds: u64) -> YtTrackItem {
+        YtTrackItem {
+            id: id.into(),
+            title: title.into(),
+            artist: artist.into(),
+            webpage_url: format!("https://music.youtube.com/watch?v={id}"),
+            duration_ms: Some(seconds * 1000),
+            thumbnail: None,
+        }
+    }
+
+    #[test]
+    fn youtube_match_prefers_the_same_song_and_rejects_strangers() {
+        let mut wanted = track("1", "Esmeralda");
+        wanted.artist = "PapashkaTV".into();
+        wanted.duration_ms = Some(191_000);
+        let candidates = [
+            yt("aaaaaaaaaaa", "Completely Different", "Someone", 191),
+            yt("bbbbbbbbbbb", "Esmeralda (Live)", "Cover Band", 260),
+            yt("ccccccccccc", "Esmeralda", "PapashkaTV", 192),
+        ];
+        assert_eq!(best_match(&wanted, &candidates).unwrap().id, "ccccccccccc");
+        assert!(
+            best_match(&wanted, &candidates[..1]).is_none(),
+            "чужая песня не подставляется"
+        );
+    }
+
+    #[test]
+    fn only_unplayable_tracks_fall_back_to_youtube() {
+        let fixture = TestLibrary::new();
+        let item = track("7", "Song");
+        let from_youtube = |item: &YtTrackItem| {
+            Ok(ResolvedSource {
+                item: item.clone(),
+                source: TrackSource::HttpVod {
+                    url: "https://yt.invalid/a".into(),
+                    ext: "m4a".into(),
+                    headers: vec![],
+                    cover_url: None,
+                },
+                duration_ms: None,
+            })
+        };
+        let drm = |_: &YtTrackItem, _: &Path, _: &str| -> Result<PathBuf, FetchError> {
+            Err(FetchError::Unplayable("зашифрован".into()))
+        };
+        let resolved = resolve_with(&item, &fixture.0, drm, from_youtube).unwrap();
+        assert!(matches!(resolved.source, TrackSource::HttpVod { .. }));
+        assert_eq!(resolved.item.id, "sc:7", "трек остаётся треком SoundCloud");
+
+        let offline = |_: &YtTrackItem, _: &Path, _: &str| -> Result<PathBuf, FetchError> {
+            Err(FetchError::Failed("SoundCloud не отвечает".into()))
+        };
+        let never = |_: &YtTrackItem| -> Result<ResolvedSource, String> {
+            panic!("сбой сети не повод играть другую запись")
+        };
+        assert_eq!(
+            resolve_with(&item, &fixture.0, offline, never).unwrap_err(),
+            "SoundCloud не отвечает"
+        );
+        let missing = |_: &YtTrackItem| -> Result<ResolvedSource, String> {
+            Err("такого трека там нет".into())
+        };
+        let message = resolve_with(&item, &fixture.0, drm, missing).unwrap_err();
+        assert!(message.contains("зашифрован") && message.contains("такого трека там нет"));
+    }
+
+    #[test]
+    fn youtube_tracks_are_saved_in_chunks_into_their_own_folder() {
+        use crate::core::stream::http_source::tests::{Server, ranged_response};
+        let audio: Vec<u8> = (0..(CHUNK_BYTES as usize + 1000))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let body = audio.clone();
+        let server = Server::start(move |request| ranged_response(&body, request));
+        let fixture = TestLibrary::new();
+        let item = yt("ddddddddddd", "Song", "Artist", 3);
+        let folder = folder_for(&fixture.0, &item);
+        assert_eq!(folder, fixture.0.join(YOUTUBE_FOLDER));
+        assert_eq!(
+            folder_for(&fixture.0, &track("1", "x")),
+            fixture.0.join(SAVE_FOLDER)
+        );
+        let url = server.url.clone();
+        let saved = save_with(&item, &folder, |item| {
+            Ok(ResolvedSource {
+                item: item.clone(),
+                source: TrackSource::HttpVod {
+                    url,
+                    ext: "m4a".into(),
+                    headers: vec![("X-Test".into(), "1".into())],
+                    cover_url: None,
+                },
+                duration_ms: None,
+            })
+        })
+        .unwrap();
+        assert_eq!(saved, folder.join("Artist - Song.m4a"));
+        assert_eq!(fs::read(&saved).unwrap(), audio);
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2, "файл больше 4 МБ скачан двумя частями");
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.contains("X-Test: 1") || r.contains("x-test: 1"))
+        );
+        assert_eq!(saved_path(&folder, &item), Some(saved));
+    }
+
     #[test]
     fn invalid_items_never_reach_the_downloader() {
         let fixture = TestLibrary::new();
         let mut item = track("1", "x");
         item.webpage_url = "https://example.com/1".into();
-        let never = |_: &YtTrackItem, _: &Path, _: &str| -> Result<PathBuf, String> {
+        let never = |_: &YtTrackItem, _: &Path, _: &str| -> Result<PathBuf, FetchError> {
             panic!("загрузчик вызван")
         };
         assert!(resolve_in(&item, &fixture.0, never).is_err());
