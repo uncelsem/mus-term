@@ -10,7 +10,7 @@
 ![Linux · macOS · Windows](https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-x86__64%20%C2%B7%20arm64-informational)
 [![Лицензия MIT](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-MIT-green)](LICENSE)
 
-![mus-term: обложка в 3D, руки, караоке и плеер](assets/screenshot.png)
+![mus-term: играет A Cruel Angel's Thesis, обложка вращается в 3D, вокруг визуализатор](assets/demo.gif)
 
 </div>
 
@@ -102,6 +102,8 @@ Linux-установщик кладёт плеер в `~/.local/bin/music`, пр
 - Название играющей песни из ICY-метаданных, избранные станции `B`.
 
 ## Внешний вид
+
+![HD-обложка, руки и караоке в Windows Terminal](assets/screenshot.png)
 
 - **Цвета темы терминала.** Интерфейс использует 16 цветов палитры терминала, поэтому mus-term выглядит родным в Catppuccin, Gruvbox, Nord, Dracula, светлых и тёмных темах.
 - **Обложки:** цветной ASCII, пиксели `▀` или HD-картинка (Kitty, Sixel, iTerm2) — `G`. Режимы диск, 3D-ось и статика — `V`.
