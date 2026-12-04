@@ -7,7 +7,7 @@
 [![Релиз](https://img.shields.io/github/v/release/uncelsem/mus-term?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7)](https://github.com/uncelsem/mus-term/releases/latest)
 [![Сборка](https://img.shields.io/github/actions/workflow/status/uncelsem/mus-term/build.yml?branch=main&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0)](https://github.com/uncelsem/mus-term/actions/workflows/build.yml)
 ![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
-![Linux · macOS · Windows](https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-x86__64%20%C2%B7%20arm64-informational)
+![Linux · macOS · Windows · Android](https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows%20%C2%B7%20Android-x86__64%20%C2%B7%20arm64-informational)
 [![Лицензия MIT](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-MIT-green)](LICENSE)
 
 ![mus-term: играет A Cruel Angel's Thesis, обложка вращается в 3D, вокруг визуализатор](assets/demo.gif)
@@ -31,6 +31,11 @@ curl -fsSL https://raw.githubusercontent.com/uncelsem/mus-term/main/install.sh |
 ```powershell
 irm https://raw.githubusercontent.com/uncelsem/mus-term/main/install.ps1 | iex
 ```
+
+**Android** (64-битные телефоны, Android 8+):
+
+- **APK**: скачай [`mus-term.apk`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term.apk) и установи. Терминал встроен, плеер сам открывает папку «Музыка» телефона. Под экраном есть ряд кнопок: стрелки, ESC, пауза, ♥ и «Вставить». Щипок меняет размер шрифта.
+- **Termux**: та же команда, что для Linux, ставит плеер в Termux. Для доступа к музыке телефона один раз выполни `termux-setup-storage`, потом запускай `music ~/storage/music`.
 
 <details>
 <summary>Другие способы: wget, CMD, пакет для Arch, сборка из исходников</summary>
