@@ -170,6 +170,8 @@ impl App {
             config.audio_device.clone(),
             config.output_mode,
         )?;
+        let crossfade = std::time::Duration::from_secs(u64::from(config.crossfade_secs));
+        let _ = audio.cmd_tx.send(AudioCommand::SetCrossfade(crossfade));
         let mut app = Self::with_audio(config, audio, AudioAnalyzer::new(analysis_cons, out_rate));
         app.ytm.capabilities = YtmCapabilities {
             helper: find_yt_dlp().is_some(),
@@ -600,6 +602,29 @@ impl App {
             .saturating_add_signed(delta_ms)
             .min(self.snapshot.duration_ms.unwrap_or(u64::MAX));
         self.seek_to_ms(target);
+    }
+
+    /// `X`: плавный переход между треками — выкл → 3 → 6 → 10 секунд.
+    pub fn cycle_crossfade(&mut self) {
+        self.config.crossfade_secs = match self.config.crossfade_secs {
+            0 => 3,
+            1..=3 => 6,
+            4..=6 => 10,
+            _ => 0,
+        };
+        let seconds = self.config.crossfade_secs;
+        let _ = self
+            .audio
+            .cmd_tx
+            .send(AudioCommand::SetCrossfade(std::time::Duration::from_secs(
+                u64::from(seconds),
+            )));
+        self.persist_config();
+        self.set_status(if seconds == 0 {
+            "Плавный переход выключен: треки идут бесшовно".to_string()
+        } else {
+            format!("Плавный переход между треками: {seconds} с")
+        });
     }
 
     /// Громкость с ползунка; при перетаскивании настройки сохраняются в конце жеста.

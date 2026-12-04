@@ -252,6 +252,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
         Line::from("  / или .           поиск (esc — выход)"),
         Line::from("  s / shift+s       сменить сортировку / направление"),
         Line::from("  z / r             перемешивание / повтор"),
+        Line::from("  x                 плавный переход: выкл / 3 / 6 / 10 с"),
         Line::from("  tab / f           сменить вид плеера (esc — Split)"),
         Line::from("  клик по «вид»     сменить вид плеера"),
         Line::from("  v / g / e         обложка · ASCII/Pixel/HD · визуализатор"),

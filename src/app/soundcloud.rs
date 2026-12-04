@@ -1030,6 +1030,83 @@ mod tests {
     }
 
     #[test]
+    fn cached_soundcloud_tracks_are_primed_for_gapless_and_crossfade() {
+        use crate::core::stream::youtube::{ResolveResponse, ResolvedSource};
+        use crate::core::types::{AudioCommand, AudioEvent, SourceCapabilities, SourceFormatInfo};
+        let (mut app, audio, events) = App::for_test(AppConfig::default());
+        let (resolve_tx, resolves) = bounded(8);
+        let (prefetch_tx, prefetches) = bounded(8);
+        app.resolve_tx = resolve_tx;
+        app.prefetch_tx = prefetch_tx;
+        let tracks = [track("1", "One"), track("2", "Two")];
+        app.start_queue(
+            tracks
+                .iter()
+                .map(|item| (ytm_track_id(&item.id), QueueSource::Ytm(item.clone())))
+                .collect(),
+            0,
+            true,
+            None,
+            false,
+        );
+        let local =
+            |request: crate::core::stream::youtube::ResolveRequest, path: &str| ResolveResponse {
+                key: request.key,
+                result: Ok(ResolvedSource {
+                    item: request.item,
+                    source: TrackSource::Local(PathBuf::from(path)),
+                    duration_ms: Some(1000),
+                }),
+            };
+        app.handle_resolve(local(resolves.try_recv().unwrap(), "/cache/sc-1.m4a"));
+        let AudioCommand::Open { request_id, .. } = std::iter::from_fn(|| audio.try_recv().ok())
+            .find(|c| matches!(c, AudioCommand::Open { .. }))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        app.handle_opened(request_id);
+        app.handle_resolve(local(prefetches.try_recv().unwrap(), "/cache/sc-2.m4a"));
+        let Some(AudioCommand::PrimeNext {
+            playable: Some(playable),
+            transition: Some(transition),
+        }) = std::iter::from_fn(|| audio.try_recv().ok()).find(|c| {
+            matches!(
+                c,
+                AudioCommand::PrimeNext {
+                    playable: Some(_),
+                    ..
+                }
+            )
+        })
+        else {
+            panic!("скачанный следующий трек открывается в движке заранее")
+        };
+        assert_eq!(
+            playable.source,
+            TrackSource::Local(PathBuf::from("/cache/sc-2.m4a"))
+        );
+
+        events
+            .send(AudioEvent::TrackChanged {
+                transition,
+                track_id: ytm_track_id("sc:2"),
+                generation: 1,
+                capabilities: SourceCapabilities::default(),
+                source_format: SourceFormatInfo {
+                    codec: "AAC".into(),
+                    sample_rate: 48_000,
+                    channels: 2,
+                    bit_depth: None,
+                },
+            })
+            .unwrap();
+        app.tick(0.0);
+        assert_eq!(app.current_soundcloud_track().unwrap().id, "sc:2");
+        assert_eq!(app.stream_now_playing.as_ref().unwrap().title, "Two");
+    }
+
+    #[test]
     fn delete_removes_a_local_track_only_after_confirmation() {
         use crate::core::library::{LibraryEvent, ScanBatch, ScanUpdate};
         let fixture = TestLibrary::new();

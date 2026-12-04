@@ -206,6 +206,8 @@ pub enum AudioCommand {
         request_id: RequestId,
     },
     SetVolume(f32), // 0.0..=1.0
+    /// Длительность плавного перехода между треками; 0 — бесшовно без смешивания.
+    SetCrossfade(Duration),
     SetDevice {
         request_id: RequestId,
         device_name: Option<String>,
