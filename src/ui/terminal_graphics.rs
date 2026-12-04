@@ -236,7 +236,8 @@ impl SurfaceState {
     }
 }
 
-const CACHE_BYTES: usize = 24 * 1024 * 1024;
+/// Готовые картинки для терминала: текущая обложка, её кадры вращения и карточки на экране.
+const CACHE_BYTES: usize = 12 * 1024 * 1024;
 
 struct Encoder {
     covers: Sender<Job>,
@@ -325,7 +326,14 @@ impl GraphicsManager {
 
     pub fn resize(&mut self) {
         self.invalidate();
-        if let Some(cell) = probe::platform_geometry().fallback {
+        // В старой консоли запасной размер ячейки не учитывает масштаб экрана:
+        // берём его заново по окну, иначе после ресайза картинка мельчает.
+        let cell = if self.caps.protocol == GraphicsProtocol::Gdi {
+            probe::current_gdi_cell()
+        } else {
+            probe::platform_geometry().fallback
+        };
+        if let Some(cell) = cell {
             self.caps.cell = Some(cell);
         }
     }
@@ -440,13 +448,23 @@ impl GraphicsManager {
             }
             // A terminal paints Sixel bands in groups of six pixels.
             (width, sixel_height(height))
-        } else if width.max(height) > 400 {
-            (
-                (width * 400 / width.max(height)).max(1),
-                (height * 400 / width.max(height)).max(1),
-            )
         } else {
-            (width, height)
+            // GDI растягивает картинку на всю область сам: кадрам вращения хватает
+            // небольшого размера (72 кадра помещаются в кэш), статичной — побольше.
+            let animated = request.mode != CoverMode::StaticGlow;
+            let limit = match protocol {
+                GraphicsProtocol::Gdi if animated => 192,
+                GraphicsProtocol::Gdi => 720,
+                _ => 400,
+            };
+            if width.max(height) > limit {
+                (
+                    (width * limit / width.max(height)).max(1),
+                    (height * limit / width.max(height)).max(1),
+                )
+            } else {
+                (width, height)
+            }
         };
         let animated = request.mode != CoverMode::StaticGlow;
         if size.0.saturating_mul(size.1) > 1_500_000
@@ -649,8 +667,8 @@ const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
 mod gdi {
     use ratatui::layout::Rect;
     use windows_sys::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, ReleaseDC, SRCCOPY,
-        StretchDIBits,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, HALFTONE, ReleaseDC, SRCCOPY,
+        SetBrushOrgEx, SetStretchBltMode, StretchDIBits,
     };
     use windows_sys::Win32::System::Console::GetConsoleWindow;
 
@@ -662,6 +680,9 @@ mod gdi {
         }
         let x = i32::from(rect.x) * i32::from(cell.0);
         let y = i32::from(rect.y) * i32::from(cell.1);
+        // Картинка может быть меньше области: Windows растягивает её со сглаживанием.
+        let dest_width = i32::from(rect.width) * i32::from(cell.0);
+        let dest_height = i32::from(rect.height) * i32::from(cell.1);
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -689,12 +710,14 @@ mod gdi {
             if dc.is_null() {
                 return;
             }
+            SetStretchBltMode(dc, HALFTONE);
+            SetBrushOrgEx(dc, 0, 0, std::ptr::null_mut());
             StretchDIBits(
                 dc,
                 x,
                 y,
-                width,
-                height,
+                dest_width,
+                dest_height,
                 0,
                 0,
                 width,
