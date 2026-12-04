@@ -6,31 +6,35 @@
 
 ## Установка одной командой
 
-### Linux (x86_64)
+### Linux: Arch, Debian, Ubuntu, Fedora (x86_64 и aarch64)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/noobsera13-hash/music-cli/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.sh | sh
 ```
 
-### Arch Linux (x86_64, pacman) (починил многое https://github.com/Namilsk)
-
-Скачай пакет `music-cli-0.3.1-1-x86_64.pkg.tar.zst` и установи его через `pacman`. [Пакет из релиза v0.3.1](https://github.com/noobsera13-hash/music-cli/releases/download/v0.3.1/music-cli-0.3.1-1-x86_64.pkg.tar.zst)
+Скрипт скачивает готовый бинарник из последнего релиза в `~/.local/bin/music`, при необходимости ставит звуковую библиотеку ALSA (`alsa-lib` на Arch, `libasound2` на Debian, спросит пароль `sudo`) и добавляет `~/.local/bin` в `PATH`. Если `curl` нет (чистый Debian), то же самое через `wget`:
 
 ```sh
-sudo pacman -U ./music-cli-0.3.1-1-x86_64.pkg.tar.zst
+wget -qO- https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.sh | sh
 ```
+
+### Arch Linux (пакет pacman)
+
+К каждому релизу прикладывается пакет `music-cli-*-x86_64.pkg.tar.zst`: скачай его со [страницы релизов](https://github.com/uncelsem/musice-cli/releases/latest) и установи через `sudo pacman -U ./music-cli-*.pkg.tar.zst`. Пакет основан на вкладе https://github.com/Namilsk.
 
 ### Windows (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/noobsera13-hash/music-cli/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.ps1 | iex
 ```
 
 ### Windows (CMD / Командная строка)
 
 ```cmd
-powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/noobsera13-hash/music-cli/main/install.ps1 | iex"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.ps1 | iex"
 ```
+
+Повторный запуск той же команды обновляет плеер до последней версии.
 
 После установки открывай любой терминал и пиши:
 
@@ -47,7 +51,7 @@ music
 ### Сборка из исходников на Linux
 
 Нужны `rust` (`cargo`), `pkg-config` и заголовочные файлы ALSA:
-- Debian / Ubuntu: `sudo apt install libasound2-dev pkg-config`
+- Debian / Ubuntu: `sudo apt install build-essential libasound2-dev pkg-config`
 - Fedora: `sudo dnf install alsa-lib-devel pkgconf-pkg-config`
 - Arch: `sudo pacman -S alsa-lib pkgconf`
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
-# music-cli installer for Linux
-# Usage: curl -fsSL https://raw.githubusercontent.com/noobsera13-hash/music-cli/main/install.sh | sh
+# music-cli installer for Linux (Arch, Debian/Ubuntu, Fedora and others)
+# Usage: curl -fsSL https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.sh | sh
 
 set -eu
 
-OWNER="noobsera13-hash"
-REPO="music-cli"
+OWNER="uncelsem"
+REPO="musice-cli"
 BIN_DIR="${HOME}/.local/bin"
 BIN_PATH="${BIN_DIR}/music"
 
@@ -19,19 +19,63 @@ case "$ARCH" in
         ;;
     *)
         echo "Unsupported architecture: $ARCH" >&2
-        echo "Build from source instead: cargo build --release" >&2
+        echo "Build from source instead: cargo build --release --locked" >&2
         exit 1
         ;;
 esac
 
 DOWNLOAD_URL="https://github.com/${OWNER}/${REPO}/releases/latest/download/${ASSET}"
 
-echo "Installing music-cli (${ARCH})..."
-mkdir -p "$BIN_DIR"
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        return 1
+    fi
+}
 
+has_alsa() {
+    if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libasound\.so\.2'; then
+        return 0
+    fi
+    for dir in /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu /lib/x86_64-linux-gnu /lib/aarch64-linux-gnu; do
+        [ -e "$dir/libasound.so.2" ] && return 0
+    done
+    return 1
+}
+
+# The player outputs sound through ALSA (PipeWire and PulseAudio provide an ALSA bridge).
+install_alsa() {
+    echo "Installing the ALSA sound library (needs sudo)..."
+    if command -v pacman >/dev/null 2>&1; then
+        as_root pacman -S --needed --noconfirm alsa-lib
+    elif command -v apt-get >/dev/null 2>&1; then
+        as_root apt-get update -qq
+        as_root apt-get install -y libasound2t64 || as_root apt-get install -y libasound2
+    elif command -v dnf >/dev/null 2>&1; then
+        as_root dnf install -y alsa-lib
+    elif command -v zypper >/dev/null 2>&1; then
+        as_root zypper --non-interactive install libasound2
+    else
+        return 1
+    fi
+}
+
+echo "Installing music-cli (${ARCH})..."
+if ! has_alsa; then
+    install_alsa || {
+        echo "Warning: could not install the ALSA library (libasound.so.2)." >&2
+        echo "Install it with your package manager: alsa-lib (Arch) or libasound2 (Debian)." >&2
+    }
+fi
+
+mkdir -p "$BIN_DIR"
 TMP_FILE="${BIN_PATH}.tmp"
+trap 'rm -f "$TMP_FILE"' EXIT
 if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$DOWNLOAD_URL" -o "$TMP_FILE"
+    curl -fL --progress-bar "$DOWNLOAD_URL" -o "$TMP_FILE"
 elif command -v wget >/dev/null 2>&1; then
     wget -qO "$TMP_FILE" "$DOWNLOAD_URL"
 else
@@ -41,6 +85,7 @@ fi
 
 chmod +x "$TMP_FILE"
 mv -f "$TMP_FILE" "$BIN_PATH"
+trap - EXIT
 
 echo ""
 echo "Done! music-cli installed to: ${BIN_PATH}"
@@ -50,9 +95,17 @@ case ":${PATH}:" in
         echo "Run: music"
         ;;
     *)
-        echo ""
-        echo "Add ${BIN_DIR} to your PATH (for bash/zsh):"
-        echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
-        echo "Then run: music"
+        LINE='export PATH="$HOME/.local/bin:$PATH"'
+        for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+            if [ -f "$rc" ] && ! grep -qs '.local/bin' "$rc"; then
+                printf '\n# Added by music-cli installer\n%s\n' "$LINE" >> "$rc"
+                echo "Added ~/.local/bin to PATH in $rc"
+            fi
+        done
+        if [ -d "$HOME/.config/fish" ] && command -v fish >/dev/null 2>&1; then
+            fish -c 'fish_add_path -U ~/.local/bin' >/dev/null 2>&1 || true
+        fi
+        echo "Open a new terminal and run: music"
+        echo "(or right now: ${BIN_PATH})"
         ;;
 esac

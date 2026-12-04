@@ -1,36 +1,37 @@
 # Based on Namilsk's contribution in music-cli pull request #1.
 pkgname=music-cli
-pkgver=0.3.1
+pkgver=0.4.0
 pkgrel=1
 pkgdesc='Hi-Res terminal audio player with visualizations, lyrics, and streaming'
 arch=('x86_64')
-url='https://github.com/noobsera13-hash/music-cli'
+url='https://github.com/uncelsem/musice-cli'
 license=('MIT')
 depends=('alsa-lib' 'gcc-libs' 'glibc')
 makedepends=('cargo' 'pkgconf')
-optdepends=('yt-dlp: YouTube Music streaming and track downloads')
+optdepends=('yt-dlp: YouTube Music streaming and track downloads (SoundCloud works without it)')
 # ring compiles C code with GCC, while Rust links the result with LLD.
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('291f1070d0085d3da354d7cd608879ca12c4c00a76b632fb42e5a57edc7261a7')
+# The tag tarball is produced by GitHub; pin its checksum here after the release if needed.
+sha256sums=('SKIP')
 
 prepare() {
-  cd "$srcdir/$pkgname-$pkgver"
+  cd "$srcdir/musice-cli-$pkgver"
   cargo fetch --locked --target host-tuple
 }
 
 build() {
-  cd "$srcdir/$pkgname-$pkgver"
+  cd "$srcdir/musice-cli-$pkgver"
   cargo build --release --frozen
 }
 
 check() {
-  cd "$srcdir/$pkgname-$pkgver"
+  cd "$srcdir/musice-cli-$pkgver"
   cargo test --release --frozen
 }
 
 package() {
-  cd "$srcdir/$pkgname-$pkgver"
+  cd "$srcdir/musice-cli-$pkgver"
   install -Dm755 target/release/term-player "$pkgdir/usr/bin/music"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
