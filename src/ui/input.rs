@@ -335,6 +335,21 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
         MouseEventKind::ScrollDown => 1,
         _ => 0,
     };
+    // Перетаскивание ползунка громкости продолжается, даже если мышь ушла с полоски.
+    if let Some(rect) = app.volume_drag {
+        match mouse.kind {
+            MouseEventKind::Drag(MouseButton::Left) => {
+                app.set_volume(crate::ui::player_pane::volume_at(rect, mouse.column), false);
+                return;
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                app.volume_drag = None;
+                app.set_volume(app.config.volume, true);
+                return;
+            }
+            _ => {}
+        }
+    }
     let target = app.hitboxes.hit(point, modal).cloned();
     if modal && scroll != 0 {
         if app.ytm.account.dialog.is_some() {
@@ -362,7 +377,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
     let Some(target) = target else { return };
     if scroll != 0 {
         match target.action {
-            HitAction::Volume => app.adjust_volume(-0.05 * scroll as f32),
+            HitAction::Volume | HitAction::VolumeSlider => app.adjust_volume(-0.05 * scroll as f32),
             HitAction::TrackList => app.move_active_list(scroll * 3),
             HitAction::ScCard(_) | HitAction::ScHeart(_) => app.move_active_list(scroll),
             HitAction::YtmCard(..) => app.ytm_move_grid(0, scroll),
@@ -432,6 +447,13 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
                 let fraction = f32::from(point.x - target.rect.x)
                     / f32::from(target.rect.width.saturating_sub(1).max(1));
                 app.adjust_volume(fraction - app.config.volume);
+            }
+            HitAction::VolumeSlider => {
+                app.volume_drag = Some(target.rect);
+                app.set_volume(
+                    crate::ui::player_pane::volume_at(target.rect, point.x),
+                    true,
+                );
             }
             HitAction::Volume | HitAction::SettingsViewport => {}
         }
@@ -546,6 +568,76 @@ mod tests {
                 assert!(!app.show_help && !app.show_settings && !app.search_focused);
             }
         }
+    }
+
+    #[test]
+    fn volume_slider_follows_clicks_drags_and_the_wheel() {
+        use crate::core::types::AudioCommand;
+        let (mut app, commands, _) = App::for_test(AppConfig::default());
+        let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .unwrap();
+        let rect = app.hitboxes.target(&HitAction::VolumeSlider).unwrap().rect;
+        assert_eq!(rect.width, crate::ui::player_pane::VOLUME_SLIDER);
+        let row: String = (rect.left()..rect.right())
+            .map(|x| {
+                terminal.backend().buffer()[(x, rect.y)]
+                    .symbol()
+                    .to_string()
+            })
+            .collect();
+        assert!(row.contains('●'), "ползунок нарисован: {row}");
+        let mouse = |app: &mut App, kind, column| {
+            handle_event(
+                app,
+                Event::Mouse(MouseEvent {
+                    kind,
+                    column,
+                    row: rect.y,
+                    modifiers: KeyModifiers::NONE,
+                }),
+            );
+        };
+        let volume = |commands: &crossbeam_channel::Receiver<AudioCommand>| {
+            let mut last = None;
+            while let Ok(command) = commands.try_recv() {
+                if let AudioCommand::SetVolume(volume) = command {
+                    last = Some(volume);
+                }
+            }
+            last
+        };
+
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), rect.x);
+        assert_eq!(volume(&commands), Some(0.0));
+        assert!(app.volume_drag.is_some());
+        // Мышь ушла правее полоски: громкость упирается в 100%.
+        mouse(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            rect.right() + 5,
+        );
+        assert_eq!(volume(&commands), Some(1.0));
+        mouse(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            rect.x + rect.width / 2,
+        );
+        let middle = volume(&commands).unwrap();
+        assert!((0.4..=0.6).contains(&middle), "{middle}");
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), rect.x);
+        assert!(app.volume_drag.is_none());
+        assert_eq!(app.config.volume, middle);
+
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .unwrap();
+        mouse(&mut app, MouseEventKind::ScrollUp, rect.x + 1);
+        assert_eq!(
+            volume(&commands),
+            Some(((middle + 0.05) * 100.0).round() / 100.0)
+        );
     }
 
     #[test]
@@ -909,3 +1001,4 @@ mod local_tests {
         assert!(!json.exists());
     }
 }
+
