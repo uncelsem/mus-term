@@ -1,4 +1,5 @@
 pub mod art_widget;
+pub mod clipboard;
 mod compact_player;
 pub mod cover_pane;
 pub mod hitboxes;

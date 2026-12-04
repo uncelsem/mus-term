@@ -12,6 +12,11 @@ use ratatui::layout::Position;
 
 pub fn handle_event(app: &mut App, evt: Event) {
     match evt {
+        Event::Key(key) if key.kind != KeyEventKind::Release && is_paste_shortcut(key) => {
+            if let Some(text) = crate::ui::clipboard::read_text() {
+                handle_event(app, Event::Paste(text));
+            }
+        }
         Event::Key(key) if key.kind != KeyEventKind::Release => handle_key(app, key),
         Event::Resize(..) => {
             app.hitboxes.invalidate();
@@ -25,12 +30,27 @@ pub fn handle_event(app: &mut App, evt: Event) {
                 }
             } else if app.show_folder_picker {
                 app.folder_input.insert(&text);
-            } else if app.search_focused && !app.has_modal() {
+            } else if !app.has_modal() {
+                // Вставка ссылки или названия сразу открывает поиск.
+                app.search_focused = true;
                 app.search_field_mut().insert(&text);
                 refresh_local_search(app);
             }
         }
         _ => {}
+    }
+}
+
+/// `Ctrl+V` (и `Ctrl+М` в русской раскладке) или `Shift+Insert`.
+fn is_paste_shortcut(key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Char(c) => {
+            key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT)
+                && matches!(c, 'v' | 'V' | 'м' | 'М' | '\u{16}')
+        }
+        KeyCode::Insert => key.modifiers.contains(KeyModifiers::SHIFT),
+        _ => false,
     }
 }
 
