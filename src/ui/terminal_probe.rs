@@ -272,6 +272,13 @@ fn gdi_cell(geometry: &Geometry) -> Option<(u16, u16)> {
         return None;
     }
     let (cols, rows) = geometry.grid?;
+    // Без этого Windows при масштабе экрана (125–200%) отдаёт уменьшенные размеры
+    // и картинки выходят мелкими и смещёнными. Вызов меняет только режим DPI процесса.
+    unsafe {
+        windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+            windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        );
+    }
     // Окно принадлежит консоли; функция только читает размер его клиентской области.
     let (width, height) = unsafe {
         let window = GetConsoleWindow();
