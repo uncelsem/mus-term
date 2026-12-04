@@ -262,6 +262,11 @@ fn replies_complete(bytes: &[u8], da1_seen_at: &mut Option<Instant>) -> bool {
     replies.background.is_some() || seen.elapsed() >= BACKGROUND_GRACE
 }
 
+/// Ячейка старой консоли сейчас: после изменения размера окна или шрифта.
+pub(super) fn current_gdi_cell() -> Option<(u16, u16)> {
+    gdi_cell(&platform_geometry())
+}
+
 /// Ячейка старой консоли в пикселях по размеру её окна: не зависит от масштаба экрана.
 #[cfg(windows)]
 fn gdi_cell(geometry: &Geometry) -> Option<(u16, u16)> {
