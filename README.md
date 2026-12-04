@@ -20,7 +20,7 @@ wget -qO- https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.sh 
 
 ### Arch Linux (пакет pacman)
 
-К каждому релизу прикладывается пакет `music-cli-*-x86_64.pkg.tar.zst`: скачай его со [страницы релизов](https://github.com/uncelsem/musice-cli/releases/latest) и установи через `sudo pacman -U ./music-cli-*.pkg.tar.zst`. Пакет основан на вкладе https://github.com/Namilsk.
+К релизам с тегом, созданным вручную (например `v0.5.0`), прикладывается пакет `music-cli-*-x86_64.pkg.tar.zst`: скачай его со [страницы релизов](https://github.com/uncelsem/musice-cli/releases/latest) и установи через `sudo pacman -U ./music-cli-*.pkg.tar.zst`. Пакет основан на вкладе https://github.com/Namilsk.
 
 ### Windows (PowerShell)
 
@@ -34,7 +34,7 @@ irm https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.ps1 | iex
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.ps1 | iex"
 ```
 
-Повторный запуск той же команды обновляет плеер до последней версии.
+Повторный запуск той же команды обновляет плеер до последней версии. Релиз публикуется автоматически после каждого изменения в ветке `main`.
 
 После установки открывай любой терминал и пиши:
 

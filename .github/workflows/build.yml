@@ -81,10 +81,33 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Every push to main (and every v* tag) publishes a release, so the install
+    # scripts always download the newest build from releases/latest.
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [build-linux-x64, build-linux-arm64, build-windows-x64]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
+      - name: Choose the release tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+            tag="v${version}"
+            # The version tag already exists: publish a numbered build of it.
+            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+              tag="v${version}-build.${GITHUB_RUN_NUMBER}"
+            fi
+          fi
+          echo "name=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${tag}"
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -92,7 +115,11 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          name: music-cli ${{ steps.tag.outputs.name }}
           generate_release_notes: true
+          make_latest: true
           files: |
             artifacts/music-linux-x86_64
             artifacts/music-linux-aarch64
