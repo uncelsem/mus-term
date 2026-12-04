@@ -23,11 +23,20 @@ pub enum ScCard<'a> {
     Track(&'a YtTrackItem),
 }
 
+/// Раздел результатов: треки или плейлисты.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScView {
+    #[default]
+    Tracks,
+    Playlists,
+}
+
 /// Страница сетки, к которой возвращает «Назад».
 struct ScPage {
     title: String,
     playlists: Vec<ScPlaylist>,
     tracks: Vec<YtTrackItem>,
+    view: ScView,
     selected: usize,
     scroll: usize,
 }
@@ -37,6 +46,8 @@ pub struct ScState {
     pub search: TextField,
     pub playlists: Vec<ScPlaylist>,
     pub tracks: Vec<YtTrackItem>,
+    /// Какой раздел показан в сетке.
+    pub view: ScView,
     history: Vec<ScPage>,
     pub selected: usize,
     pub scroll: usize,
@@ -67,25 +78,41 @@ pub struct ScState {
 }
 
 impl ScState {
+    /// Карточек в показанном разделе.
     pub fn len(&self) -> usize {
-        self.playlists.len() + self.tracks.len()
+        match self.view {
+            ScView::Tracks => self.tracks.len(),
+            ScView::Playlists => self.playlists.len(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// Есть ли хоть что-то в любом разделе.
+    pub fn has_results(&self) -> bool {
+        !self.tracks.is_empty() || !self.playlists.is_empty()
+    }
+
     pub fn card(&self, index: usize) -> Option<ScCard<'_>> {
-        match index.checked_sub(self.playlists.len()) {
-            None => self.playlists.get(index).map(ScCard::Playlist),
-            Some(track) => self.tracks.get(track).map(ScCard::Track),
+        match self.view {
+            ScView::Tracks => self.tracks.get(index).map(ScCard::Track),
+            ScView::Playlists => self.playlists.get(index).map(ScCard::Playlist),
         }
     }
 
     fn track_index(&self, index: usize) -> Option<usize> {
-        index
-            .checked_sub(self.playlists.len())
-            .filter(|track| *track < self.tracks.len())
+        (self.view == ScView::Tracks && index < self.tracks.len()).then_some(index)
+    }
+
+    /// Раздел с результатами: треки, а если их нет — плейлисты.
+    fn pick_view(&mut self) {
+        self.view = if self.tracks.is_empty() && !self.playlists.is_empty() {
+            ScView::Playlists
+        } else {
+            ScView::Tracks
+        };
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -165,7 +192,9 @@ impl App {
 
     /// Первое открытие вкладки сразу показывает популярные треки, а не пустой экран.
     pub(super) fn open_soundcloud_tab(&mut self) {
-        if !self.soundcloud.popular_requested && !self.soundcloud.busy && self.soundcloud.is_empty()
+        if !self.soundcloud.popular_requested
+            && !self.soundcloud.busy
+            && !self.soundcloud.has_results()
         {
             self.load_soundcloud_popular();
         }
@@ -215,6 +244,7 @@ impl App {
                                 track.item
                             })
                             .collect();
+                        state.pick_view();
                     }
                     Err(message) => {
                         state.playlists.clear();
@@ -354,6 +384,7 @@ impl App {
             title: std::mem::take(&mut state.title),
             playlists: std::mem::take(&mut state.playlists),
             tracks: std::mem::take(&mut state.tracks),
+            view: state.view,
             selected: state.selected,
             scroll: state.scroll,
         });
@@ -387,8 +418,20 @@ impl App {
         state.title = page.title;
         state.playlists = page.playlists;
         state.tracks = page.tracks;
+        state.view = page.view;
         state.selected = page.selected;
         state.scroll = page.scroll;
+        self.hitboxes.invalidate();
+    }
+
+    /// F1 — треки, F2 — плейлисты.
+    pub fn soundcloud_view(&mut self, view: ScView) {
+        let state = &mut self.soundcloud;
+        if state.view != view {
+            state.view = view;
+            state.selected = 0;
+            state.scroll = 0;
+        }
         self.hitboxes.invalidate();
     }
 
@@ -788,21 +831,34 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect::<String>()
         };
+        // Треки и плейлисты разделены вкладками F1 / F2.
         let screen = draw(&mut app);
-        assert!(screen.contains("▤ Gym Phonk"));
-        assert!(screen.contains("3 трека · Owner"));
-        assert_eq!(app.soundcloud.len(), 3);
+        assert!(screen.contains("F1 треки 2") && screen.contains("F2 плейлисты 1"));
+        assert!(screen.contains("One") && !screen.contains("Gym Phonk"));
+        assert_eq!(app.soundcloud.len(), 2);
+
+        // Трек играет вместе с остальными треками раздела.
+        app.soundcloud.selected = 1;
+        app.play_current_tab_selection();
+        assert_eq!(resolves.try_recv().unwrap().item.id, "sc:2");
+        assert_eq!(app.queue.track_ids().len(), 2);
+
+        crate::ui::input::handle_event(
+            &mut app,
+            crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::F(2),
+                crossterm::event::KeyModifiers::NONE,
+            )),
+        );
+        assert_eq!(app.soundcloud.view, ScView::Playlists);
+        let screen = draw(&mut app);
+        assert!(screen.contains("▤ Gym Phonk") && screen.contains("3 трека · Owner"));
+        assert!(!screen.contains("♡ One"));
+        assert_eq!(app.soundcloud.len(), 1);
         assert!(
             app.hitboxes.target(&HitAction::ScHeart(0)).is_some(),
             "у плейлиста есть сердечко: оно сохраняет плейлист целиком"
         );
-        assert!(app.hitboxes.target(&HitAction::ScHeart(1)).is_some());
-
-        // Трек играет вместе с остальными треками, плейлисты в очередь не попадают.
-        app.soundcloud.selected = 2;
-        app.play_current_tab_selection();
-        assert_eq!(resolves.try_recv().unwrap().item.id, "sc:2");
-        assert_eq!(app.queue.track_ids().len(), 2);
 
         // Сердечко плейлиста сохраняет его целиком.
         app.heart_soundcloud_row(0);
@@ -859,6 +915,11 @@ mod tests {
             app.soundcloud.selected, 0,
             "выделение возвращается на плейлист"
         );
+        assert_eq!(
+            app.soundcloud.view,
+            ScView::Playlists,
+            "назад — в раздел плейлистов"
+        );
         assert!(!app.soundcloud.can_go_back());
 
         // Ответ плейлиста, пришедший после «Назад», не затирает результаты.
@@ -879,7 +940,8 @@ mod tests {
             result: Ok(ScFound::default()),
             from_youtube: false,
         });
-        assert_eq!(app.soundcloud.len(), 3);
+        assert_eq!(app.soundcloud.len(), 1);
+        assert!(app.soundcloud.has_results());
     }
 
     #[test]

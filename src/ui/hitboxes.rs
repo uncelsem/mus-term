@@ -1,4 +1,5 @@
 use crate::app::local::LocalView;
+use crate::app::soundcloud::ScView;
 use crate::app::ytm_account::CollectionAction;
 use crate::core::types::SourceTab;
 use crate::ui::settings::SettingsAction;
@@ -47,6 +48,7 @@ pub enum HitAction {
     ScHeart(usize),
     ScCard(usize),
     ScBack,
+    ScView(ScView),
     ScCurrentHeart,
     TrackList,
     SettingsViewport,

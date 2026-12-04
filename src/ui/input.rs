@@ -165,6 +165,19 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         }
     }
 
+    if app.active_tab == SourceTab::SoundCloud
+        && app.view_mode == PlayerView::Split
+        && let KeyCode::F(n @ 1..=2) = code
+    {
+        use crate::app::soundcloud::ScView;
+        app.soundcloud_view(if n == 1 {
+            ScView::Tracks
+        } else {
+            ScView::Playlists
+        });
+        return;
+    }
+
     if app.active_tab == SourceTab::YouTube
         && app.view_mode == PlayerView::Split
         && let KeyCode::F(n @ 1..=4) = code
@@ -444,6 +457,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             HitAction::Sort => app.cycle_sort(false),
             HitAction::ScHeart(index) => app.heart_soundcloud_row(index),
             HitAction::ScBack => app.soundcloud_back(),
+            HitAction::ScView(view) => app.soundcloud_view(view),
             HitAction::ScCard(index) => {
                 app.soundcloud.selected = index;
                 app.soundcloud_play_selected();
