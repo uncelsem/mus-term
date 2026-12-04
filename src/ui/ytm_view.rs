@@ -122,7 +122,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-fn centered(area: Rect, width: u16) -> Rect {
+pub(super) fn centered(area: Rect, width: u16) -> Rect {
     let width = width.min(area.width);
     Rect::new(
         area.x + (area.width - width) / 2,
@@ -396,7 +396,7 @@ fn draw_card(
     );
 }
 
-fn clip(text: &str, width: u16, style: Style) -> Line<'_> {
+pub(super) fn clip(text: &str, width: u16, style: Style) -> Line<'_> {
     if cells(text) > width && width > 0 {
         Line::from(vec![
             Span::styled(fit_cells(text, width - 1), style),

@@ -7,6 +7,7 @@ pub mod input;
 pub mod keymap;
 pub mod list_pane;
 pub mod player_pane;
+mod sc_view;
 pub mod settings;
 pub mod terminal_graphics;
 pub mod text_input;
@@ -41,6 +42,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     if app.view_mode != PlayerView::Split || app.active_tab != SourceTab::YouTube {
         app.ytm.thumbnails.visible(&[], &[], false);
+    }
+    if app.view_mode != PlayerView::Split || app.active_tab != SourceTab::SoundCloud {
+        app.soundcloud.thumbnails.visible(&[], &[], false);
     }
     if app.showing_ytm() {
         let [content, player] =

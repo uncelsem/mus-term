@@ -44,6 +44,7 @@ pub enum HitAction {
     YtmMoodScroll(isize),
     Sort,
     ScHeart(usize),
+    ScCard(usize),
     ScCurrentHeart,
     TrackList,
     SettingsViewport,

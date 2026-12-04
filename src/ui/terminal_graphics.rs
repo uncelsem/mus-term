@@ -107,6 +107,7 @@ pub enum Surface {
     HandLeft,
     HandRight,
     Card(usize, usize),
+    ScCard(usize),
 }
 
 pub enum RasterSource {
@@ -488,7 +489,7 @@ impl GraphicsManager {
                 protocol,
                 background: self.caps.background(),
             };
-            let queue = if matches!(request.surface, Surface::Card(..)) {
+            let queue = if matches!(request.surface, Surface::Card(..) | Surface::ScCard(..)) {
                 &encoder.cards
             } else {
                 &encoder.covers

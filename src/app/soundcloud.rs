@@ -2,6 +2,7 @@ use super::App;
 use crate::core::queue::{QueueSource, ytm_track_id};
 use crate::core::stream::soundcloud::{self, ScRequest, ScResponse};
 use crate::core::types::{PlayerView, SourceTab, YtTrackItem};
+use crate::core::ytm::thumbnails::ThumbnailLoader;
 use crate::ui::text_input::TextField;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -21,6 +22,9 @@ pub struct ScState {
     pub scroll: usize,
     pub busy: bool,
     pub searched: bool,
+    /// Колонок в сетке при последней отрисовке: стрелки ↑/↓ двигают на ряд.
+    pub columns: usize,
+    pub thumbnails: ThumbnailLoader,
     pub error: Option<String>,
     request_id: u64,
     saved: HashMap<String, PathBuf>,
@@ -362,8 +366,16 @@ mod tests {
                 .collect::<String>()
         };
         let screen = draw(&mut app);
+        if std::env::var_os("SHOW_SCREEN").is_some() {
+            let cells: Vec<char> = screen.chars().collect();
+            for row in cells.chunks(110) {
+                println!("{}", row.iter().collect::<String>());
+            }
+        }
         assert!(screen.contains("4 soundcloud"));
-        assert!(screen.contains("♥ ") && screen.contains("♡ ▶ Two — Artist"));
+        assert!(screen.contains("♥ One") && screen.contains("♡ ▶ Two"));
+        assert!(screen.contains("Artist · 0:01"));
+        assert!(app.hitboxes.target(&HitAction::ScCard(0)).is_some());
 
         let click = |app: &mut App, action: HitAction| {
             let rect = app.hitboxes.target(&action).unwrap().rect;
@@ -383,6 +395,12 @@ mod tests {
         };
         assert_eq!(item.id, "sc:2");
         assert!(draw(&mut app).contains("… ▶ Two"));
+        click(&mut app, HitAction::ScCard(0));
+        assert_eq!(app.current_soundcloud_track().unwrap().id, "sc:1");
+        assert!(
+            requests.try_recv().is_err(),
+            "клик по карточке играет, а не сохраняет"
+        );
 
         app.soundcloud.saving.clear();
         app.switch_tab(SourceTab::Local);
@@ -391,18 +409,21 @@ mod tests {
             app.hitboxes.target(&HitAction::ScCurrentHeart).is_none(),
             "до запуска звука нет"
         );
-        let id = ytm_track_id("sc:2");
+        let id = ytm_track_id("sc:1");
         let mut meta = crate::core::library::tests::TestLibrary::new().track("two.mp3");
         meta.id = id;
-        meta.title = "Two".into();
+        meta.title = "One".into();
         app.stream_now_playing = Some(meta);
         app.snapshot.track_id = Some(id);
-        assert!(draw(&mut app).contains("♡ Two"));
+        assert!(draw(&mut app).contains("♥ One"));
         click(&mut app, HitAction::ScCurrentHeart);
         let Ok(ScRequest::Save { item, .. }) = requests.try_recv() else {
             panic!("heart in the player must save")
         };
-        assert_eq!(item.id, "sc:2");
+        assert_eq!(
+            item.id, "sc:1",
+            "файл пропал с диска: сердечко сохраняет заново"
+        );
     }
 
     #[test]
