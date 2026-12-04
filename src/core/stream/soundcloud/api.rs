@@ -190,7 +190,10 @@ impl Api {
     fn resolve_url(&self, link: &str) -> Result<Vec<YtTrackItem>, String> {
         let resource = self.json(&format!("{}/resolve", self.api), &[("url", link.trim())])?;
         match resource["kind"].as_str() {
-            Some("track") => Ok(parse_track(&resource).into_iter().collect()),
+            Some("track") => match unplayable_reason(&resource) {
+                Some(reason) if resource["media"]["transcodings"].is_array() => Err(reason.into()),
+                _ => Ok(parse_track(&resource).into_iter().collect()),
+            },
             Some("playlist") => {
                 let stubs = resource["tracks"].as_array().cloned().unwrap_or_default();
                 let missing: Vec<String> = stubs
@@ -215,7 +218,7 @@ impl Api {
                             .as_u64()
                             .and_then(|id| full.get(&id))
                             .unwrap_or(stub);
-                        parse_track(track)
+                        listable(track).then(|| parse_track(track)).flatten()
                     })
                     .collect())
             }
@@ -246,12 +249,11 @@ impl Api {
             .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
             .ok_or("Некорректный трек SoundCloud")?;
         let track = self.json(&format!("{}/tracks/{id}", self.api), &[])?;
+        if let Some(reason) = unplayable_reason(&track) {
+            return Err(reason.into());
+        }
         let Some(choice) = choose_transcoding(&track) else {
-            return Err(if track["policy"].as_str() == Some("BLOCK") {
-                "Трек SoundCloud недоступен в вашем регионе".into()
-            } else {
-                "SoundCloud не отдаёт этот трек без подписки".into()
-            });
+            return Err("SoundCloud не отдаёт аудио этого трека".into());
         };
         let authorization = track["track_authorization"].as_str().unwrap_or_default();
         let located = self.json(&choice.url, &[("track_authorization", authorization)])?;
@@ -362,7 +364,9 @@ fn collection(page: &Value) -> Vec<YtTrackItem> {
         .into_iter()
         .flatten()
         // В чартах трек вложен в запись вместе с её местом: {"track": {...}, "score": ...}.
-        .filter_map(|entry| parse_track(entry.get("track").unwrap_or(entry)))
+        .map(|entry| entry.get("track").unwrap_or(entry))
+        .filter(|track| listable(track))
+        .filter_map(parse_track)
         .collect()
 }
 
@@ -407,45 +411,102 @@ pub(super) fn parse_track(track: &Value) -> Option<YtTrackItem> {
 }
 
 /// Полная версия важнее превью; MP3 надёжнее всего склеивается из сегментов,
-/// затем AAC и Opus. Зашифрованные потоки (DRM) пропускаются.
+/// затем AAC и Opus. Как и yt-dlp, тип потока определяется и по адресу (`/hls`,
+/// `/encrypted-hls`, `/preview/`); зашифрованные потоки пропускаются.
 pub(super) fn choose_transcoding(track: &Value) -> Option<Stream> {
-    track["media"]["transcodings"]
-        .as_array()?
-        .iter()
-        .filter_map(|transcoding| {
-            let url = transcoding["url"].as_str()?;
-            let protocol = transcoding["format"]["protocol"].as_str()?;
-            let mime = transcoding["format"]["mime_type"].as_str().unwrap_or("");
-            let preset = transcoding["preset"].as_str().unwrap_or("");
-            if preset.starts_with("abr") || !url.starts_with("http") {
-                return None;
-            }
-            let hls = match protocol {
-                "progressive" => false,
-                "hls" => true,
-                _ => return None,
-            };
-            let (codec_rank, ext) = if mime.starts_with("audio/mpeg") {
-                (0, "mp3")
-            } else if mime.starts_with("audio/mp4") || mime.starts_with("audio/aac") {
-                (1, "m4a")
-            } else if mime.starts_with("audio/ogg") {
-                (2, "opus")
-            } else {
-                return None;
-            };
-            let snipped = transcoding["snipped"].as_bool().unwrap_or(false);
-            Some((
-                (snipped, codec_rank, hls),
-                Stream {
-                    url: url.to_owned(),
-                    hls,
-                    ext,
-                },
-            ))
+    transcodings(track)
+        .filter_map(|transcoding| match transcoding {
+            Transcoding::Open { stream, rank } => Some((rank, stream)),
+            Transcoding::Encrypted | Transcoding::Unsupported => None,
         })
         .min_by_key(|(rank, _)| *rank)
         .map(|(_, stream)| stream)
+}
+
+enum Transcoding {
+    Open {
+        stream: Stream,
+        rank: (bool, u8, bool),
+    },
+    Encrypted,
+    Unsupported,
+}
+
+fn transcodings(track: &Value) -> impl Iterator<Item = Transcoding> + '_ {
+    track["media"]["transcodings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(classify_transcoding)
+}
+
+fn classify_transcoding(transcoding: &Value) -> Transcoding {
+    let Some(url) = transcoding["url"]
+        .as_str()
+        .filter(|url| url.starts_with("http"))
+    else {
+        return Transcoding::Unsupported;
+    };
+    let protocol = transcoding["format"]["protocol"]
+        .as_str()
+        .unwrap_or("progressive");
+    let preset = transcoding["preset"].as_str().unwrap_or("");
+    if protocol.starts_with("ctr-")
+        || protocol.starts_with("cbc-")
+        || protocol.contains("encrypted")
+        || url.contains("/encrypted-hls")
+    {
+        return Transcoding::Encrypted;
+    }
+    if preset.starts_with("abr") {
+        return Transcoding::Unsupported;
+    }
+    let hls = protocol == "hls" || url.contains("/hls");
+    if !hls && !matches!(protocol, "progressive" | "http") {
+        return Transcoding::Unsupported;
+    }
+    let mime = transcoding["format"]["mime_type"].as_str().unwrap_or("");
+    let (codec_rank, ext) = if mime.starts_with("audio/mpeg") || preset.starts_with("mp3") {
+        (0, "mp3")
+    } else if mime.starts_with("audio/mp4")
+        || mime.starts_with("audio/aac")
+        || preset.starts_with("aac")
+    {
+        (1, "m4a")
+    } else if mime.starts_with("audio/ogg") || preset.starts_with("opus") {
+        (2, "opus")
+    } else {
+        return Transcoding::Unsupported;
+    };
+    let snipped = transcoding["snipped"].as_bool().unwrap_or(false) || url.contains("/preview/");
+    Transcoding::Open {
+        stream: Stream {
+            url: url.to_owned(),
+            hls,
+            ext,
+        },
+        rank: (snipped, codec_rank, hls),
+    }
+}
+
+/// Почему трек нельзя проиграть; `None`, если играть можно.
+pub(super) fn unplayable_reason(track: &Value) -> Option<&'static str> {
+    if track["policy"].as_str() == Some("BLOCK") {
+        return Some("Трек SoundCloud недоступен в вашем регионе");
+    }
+    if choose_transcoding(track).is_some() {
+        return None;
+    }
+    if transcodings(track).any(|t| matches!(t, Transcoding::Encrypted)) {
+        Some("SoundCloud отдаёт этот трек только в зашифрованном виде, mus-term его не проиграет")
+    } else {
+        Some("SoundCloud не отдаёт аудио этого трека")
+    }
+}
+
+/// Трек из выдачи стоит показывать: форматы неизвестны или среди них есть проигрываемый.
+fn listable(track: &Value) -> bool {
+    track["media"]["transcodings"].as_array().is_none() || unplayable_reason(track).is_none()
 }
 
 fn hls_lines(text: &str) -> impl Iterator<Item = &str> {
@@ -685,6 +746,68 @@ mod tests {
             Some(("https://a/preview".into(), false, "mp3"))
         );
         assert_eq!(pick(all[..1].to_vec()), None);
+    }
+
+    #[test]
+    fn streams_are_recognized_like_yt_dlp_and_encrypted_tracks_are_hidden() {
+        let track = |transcodings: Value, policy: &str| {
+            json!({"id": 1, "kind": "track", "title": "T", "policy": policy,
+                   "permalink_url": "https://soundcloud.com/a/t",
+                   "media": {"transcodings": transcodings}})
+        };
+        // Протокол не указан, но адрес ведёт на HLS; MIME нет, формат берётся из пресета.
+        let bare = track(
+            json!([{"url": "https://api/x/hls", "preset": "mp3_0_1"}]),
+            "ALLOW",
+        );
+        assert_eq!(
+            choose_transcoding(&bare).map(|s| (s.hls, s.ext)),
+            Some((true, "mp3"))
+        );
+        let preview = track(
+            json!([
+                {"url": "https://api/x/preview/progressive", "preset": "mp3_0_0"},
+                {"url": "https://api/x/hls", "preset": "opus_0_0"}
+            ]),
+            "ALLOW",
+        );
+        assert_eq!(
+            choose_transcoding(&preview).unwrap().ext,
+            "opus",
+            "полная версия важнее превью"
+        );
+
+        let encrypted = track(
+            json!([
+                {"url": "https://api/x/encrypted-hls", "preset": "aac_1_0",
+                 "format": {"protocol": "encrypted-hls", "mime_type": "audio/mp4"}},
+                {"url": "https://api/x/ctr", "preset": "aac_1_0",
+                 "format": {"protocol": "ctr-encrypted-hls", "mime_type": "audio/mp4"}}
+            ]),
+            "ALLOW",
+        );
+        assert!(choose_transcoding(&encrypted).is_none());
+        assert!(
+            unplayable_reason(&encrypted)
+                .unwrap()
+                .contains("зашифрованном")
+        );
+        assert!(
+            unplayable_reason(&track(json!([]), "BLOCK"))
+                .unwrap()
+                .contains("регионе")
+        );
+        assert!(unplayable_reason(&bare).is_none());
+
+        let page = json!({"collection": [bare, encrypted, {"track": {
+            "id": 2, "kind": "track", "title": "Без форматов",
+            "permalink_url": "https://soundcloud.com/a/u"}}]});
+        let titles: Vec<_> = collection(&page).into_iter().map(|t| t.title).collect();
+        assert_eq!(
+            titles,
+            ["T", "Без форматов"],
+            "зашифрованный трек не попадает в сетку"
+        );
     }
 
     #[test]
