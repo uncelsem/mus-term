@@ -1,11 +1,13 @@
 # music-cli installer for Windows (PowerShell)
-# Usage: irm https://raw.githubusercontent.com/noobsera13-hash/music-cli/main/install.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.ps1 | iex
 
 $ErrorActionPreference = "Stop"
+# Without the progress bar Invoke-WebRequest downloads many times faster.
+$ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Owner = "noobsera13-hash"
-$Repo = "music-cli"
+$Owner = "uncelsem"
+$Repo = "musice-cli"
 $BinDir = Join-Path $env:LOCALAPPDATA "music-cli"
 $ExePath = Join-Path $BinDir "music.exe"
 $DownloadUrl = "https://github.com/$Owner/$Repo/releases/latest/download/music.exe"
@@ -14,7 +16,14 @@ Write-Host "Installing music-cli..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
 Write-Host "Downloading latest music.exe from GitHub Releases..." -ForegroundColor DarkGray
-Invoke-WebRequest -Uri $DownloadUrl -OutFile $ExePath -UseBasicParsing
+$TmpPath = "$ExePath.tmp"
+Invoke-WebRequest -Uri $DownloadUrl -OutFile $TmpPath -UseBasicParsing
+# Replacing the file fails while the old player is running.
+Get-Process -Name "music" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $ExePath } |
+    Stop-Process -Force -ErrorAction SilentlyContinue
+Move-Item -Force -Path $TmpPath -Destination $ExePath
+Unblock-File -Path $ExePath -ErrorAction SilentlyContinue
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ([string]::IsNullOrWhiteSpace($UserPath)) {
