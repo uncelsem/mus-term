@@ -95,6 +95,9 @@ pub struct App {
     pub library_rx: Receiver<LibraryEvent>,
     pub scan_cancel: Arc<AtomicBool>,
     pub scanning: bool,
+    /// Пока идёт скан, список пересобирается не чаще раза в секунду.
+    reindex_pending: bool,
+    last_reindex: Option<std::time::Instant>,
     pub scanned_count: usize,
     pub roots: Vec<PathBuf>,
 
@@ -228,6 +231,8 @@ impl App {
             library_rx: crossbeam_channel::never(),
             scan_cancel: Arc::new(AtomicBool::new(false)),
             scanning: false,
+            reindex_pending: false,
+            last_reindex: None,
             scanned_count: 0,
             roots: Vec::new(),
             tracks_by_id: HashMap::new(),
@@ -560,7 +565,16 @@ impl App {
         while let Ok(event) = self.library_rx.try_recv() {
             dirty |= self.apply_library_event(event);
         }
-        if dirty {
+        self.reindex_pending |= dirty;
+        // Полная пересборка дорогая (клон, сортировка, индекс): во время скана — раз в секунду.
+        if self.reindex_pending
+            && (!self.scanning
+                || self
+                    .last_reindex
+                    .is_none_or(|at| at.elapsed().as_millis() >= 1_000))
+        {
+            self.reindex_pending = false;
+            self.last_reindex = Some(std::time::Instant::now());
             self.reindex_library();
         }
     }
@@ -632,7 +646,8 @@ impl App {
             || (playing && moving_art)
             || settling
         {
-            33
+            // 25 кадров в секунду: глазу плавно, а процессору заметно легче, чем 30.
+            40
         } else if playing {
             100
         } else {
@@ -1309,7 +1324,7 @@ mod tests {
         app.snapshot.state = TransportState::Playing;
         assert_eq!(
             app.frame_interval(),
-            Duration::from_millis(33),
+            Duration::from_millis(40),
             "крутится обложка"
         );
 
@@ -1326,7 +1341,7 @@ mod tests {
         app.last_playing = Instant::now();
         assert_eq!(
             app.frame_interval(),
-            Duration::from_millis(33),
+            Duration::from_millis(40),
             "после паузы визуализатор ещё затухает"
         );
         app.last_playing = idle;
