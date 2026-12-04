@@ -1043,7 +1043,7 @@ impl App {
             SourceTab::YouTube => {}
             SourceTab::SoundCloud => {
                 let idx = self.soundcloud.scroll + row;
-                if idx < self.soundcloud.tracks.len() {
+                if idx < self.soundcloud.len() {
                     self.soundcloud.selected = idx;
                     self.soundcloud_play_selected();
                 }

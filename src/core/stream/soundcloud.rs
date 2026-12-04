@@ -77,6 +77,22 @@ pub fn search(query: &str) -> Result<Vec<YtTrackItem>, String> {
     API.search(query)
 }
 
+/// Плейлист или альбом SoundCloud: открывается по ссылке в той же сетке.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScPlaylist {
+    pub url: String,
+    pub title: String,
+    pub author: String,
+    pub track_count: u32,
+    pub thumbnail: Option<String>,
+    pub album: bool,
+}
+
+/// Плейлисты и треки по запросу или ссылке.
+pub fn find(query: &str) -> Result<(Vec<ScPlaylist>, Vec<YtTrackItem>), String> {
+    API.find(query)
+}
+
 /// Популярные треки для пустой вкладки.
 pub fn popular() -> Result<Vec<YtTrackItem>, String> {
     API.popular()
@@ -569,11 +585,18 @@ pub struct ScTrack {
     pub saved: Option<PathBuf>,
 }
 
+/// Найденное: плейлисты (показываются первыми) и треки.
+#[derive(Debug, Default)]
+pub struct ScFound {
+    pub playlists: Vec<ScPlaylist>,
+    pub tracks: Vec<ScTrack>,
+}
+
 #[derive(Debug)]
 pub enum ScResponse {
     Search {
         request_id: u64,
-        result: Result<Vec<ScTrack>, String>,
+        result: Result<ScFound, String>,
         /// На SoundCloud ничего не нашлось, и это результаты YouTube Music.
         from_youtube: bool,
     },
@@ -602,23 +625,28 @@ pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
                 let mut from_youtube = false;
                 let found = match &query {
                     // Пусто на SoundCloud: ищем ту же фразу на YouTube Music.
-                    Some(query) => match search(query) {
-                        Ok(items) if items.is_empty() && !is_soundcloud_url(query) => {
+                    Some(query) => match find(query) {
+                        Ok((playlists, tracks))
+                            if playlists.is_empty()
+                                && tracks.is_empty()
+                                && !is_soundcloud_url(query) =>
+                        {
                             from_youtube = true;
-                            youtube_search(query)
+                            youtube_search(query).map(|tracks| (Vec::new(), tracks))
                         }
                         other => other,
                     },
-                    None => popular(),
+                    None => popular().map(|tracks| (Vec::new(), tracks)),
                 };
-                let result = found.map(|items| {
-                    items
+                let result = found.map(|(playlists, items)| ScFound {
+                    playlists,
+                    tracks: items
                         .into_iter()
                         .map(|item| ScTrack {
                             saved: saved_path(&folder_for(&root, &item), &item),
                             item,
                         })
-                        .collect()
+                        .collect(),
                 });
                 if responses
                     .send(ScResponse::Search {

@@ -438,11 +438,46 @@ pub fn heart_glyph(heart: Heart) -> (&'static str, Style) {
     }
 }
 
-fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, area: Rect) {
+fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
+    let back = app.soundcloud.can_go_back();
+    // Строка заголовка с «← Назад» видна и пока плейлист загружается.
+    if (back || !app.soundcloud.title.is_empty()) && area.height > 4 {
+        let line = take_line(&mut area);
+        let mut title_x = line.x;
+        if back {
+            let label = "← Назад";
+            let rect = Rect::new(line.x, line.y, label.width() as u16, 1).intersection(line);
+            frame.render_widget(
+                Paragraph::new(label).style(Style::default().fg(Color::Cyan)),
+                rect,
+            );
+            app.hitboxes.add(rect, HitAction::ScBack);
+            title_x = rect.right() + 3;
+        }
+        let state = &app.soundcloud;
+        let label = if state.busy && !state.is_empty() {
+            format!("{} · обновляю…", state.title)
+        } else {
+            state.title.clone()
+        };
+        let rect = Rect::new(title_x, line.y, line.right().saturating_sub(title_x), 1);
+        frame.render_widget(
+            Paragraph::new(label).style(
+                Style::default()
+                    .fg(theme::MUTED)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            rect,
+        );
+        take_line(&mut area);
+    }
+
     let state = &app.soundcloud;
-    if state.tracks.is_empty() {
+    if state.is_empty() {
         let msg = if state.busy && state.title == crate::app::soundcloud::POPULAR_TITLE {
             "загружаю популярное на soundcloud…".to_string()
+        } else if state.busy && back {
+            "загружаю треки плейлиста…".to_string()
         } else if state.busy {
             "ищу на soundcloud…".to_string()
         } else if let Some(error) = &state.error {
@@ -454,33 +489,11 @@ fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 .to_string()
         };
         frame.render_widget(
-            Paragraph::new(vec![
-                Line::from(""),
-                Line::from(Span::styled(msg, Style::default().fg(theme::DIM))),
-            ])
-            .wrap(ratatui::widgets::Wrap { trim: true }),
+            Paragraph::new(Span::styled(msg, Style::default().fg(theme::DIM)))
+                .wrap(ratatui::widgets::Wrap { trim: true }),
             area,
         );
         return;
-    }
-
-    let mut area = area;
-    if !state.title.is_empty() && area.height > 8 {
-        let title = take_line(&mut area);
-        let label = if state.busy {
-            format!("{} · обновляю…", state.title)
-        } else {
-            state.title.clone()
-        };
-        frame.render_widget(
-            Paragraph::new(label).style(
-                Style::default()
-                    .fg(theme::MUTED)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            title,
-        );
-        take_line(&mut area);
     }
     super::sc_view::draw_grid(frame, app, area);
 }

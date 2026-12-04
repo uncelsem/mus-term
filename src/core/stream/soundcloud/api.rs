@@ -5,7 +5,7 @@
 //! когда API отвечает 401/403. Аудио приходит прогрессивным файлом или плейлистом HLS,
 //! сегменты которого склеиваются в один файл.
 
-use super::{FetchError, ID_PREFIX, is_soundcloud_url, large_artwork, valid_id};
+use super::{FetchError, ID_PREFIX, ScPlaylist, is_soundcloud_url, large_artwork, valid_id};
 use crate::core::types::YtTrackItem;
 use serde_json::Value;
 use std::fs;
@@ -18,6 +18,8 @@ const WEB: &str = "https://soundcloud.com";
 const API: &str = "https://api-v2.soundcloud.com";
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0 Safari/537.36";
 pub(super) const SEARCH_LIMIT: usize = 30;
+/// Сколько плейлистов показывать над треками в результатах поиска.
+const PLAYLIST_LIMIT: usize = 8;
 const PAGE_LIMIT: u64 = 8 << 20;
 const MAX_SEGMENTS: usize = 4096;
 
@@ -186,11 +188,51 @@ impl Api {
         }
     }
 
+    /// Плейлисты и треки по запросу: текст ищется, ссылка открывается
+    /// (у профиля — его плейлисты и треки, у плейлиста — его треки).
+    pub(super) fn find(&self, query: &str) -> Result<(Vec<ScPlaylist>, Vec<YtTrackItem>), String> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        if is_soundcloud_url(query) {
+            let resource = self.json(&format!("{}/resolve", self.api), &[("url", query)])?;
+            if resource["kind"].as_str() == Some("user") {
+                let id = resource["id"]
+                    .as_u64()
+                    .ok_or("SoundCloud не вернул профиль")?;
+                // Плейлисты профиля не обязательны: без них остаются треки.
+                let playlists = self
+                    .json(
+                        &format!("{}/users/{id}/playlists", self.api),
+                        &[("limit", "24")],
+                    )
+                    .map(|page| playlists(&page))
+                    .unwrap_or_default();
+                return Ok((playlists, self.resource_tracks(&resource)?));
+            }
+            return Ok((Vec::new(), self.resource_tracks(&resource)?));
+        }
+        let limit = PLAYLIST_LIMIT.to_string();
+        let found = self
+            .json(
+                &format!("{}/search/playlists", self.api),
+                &[("q", query), ("limit", &limit)],
+            )
+            .map(|page| playlists(&page))
+            .unwrap_or_default();
+        Ok((found, self.search(query)?))
+    }
+
     /// Ссылка на трек, плейлист или профиль превращается в список треков.
     fn resolve_url(&self, link: &str) -> Result<Vec<YtTrackItem>, String> {
         let resource = self.json(&format!("{}/resolve", self.api), &[("url", link.trim())])?;
+        self.resource_tracks(&resource)
+    }
+
+    fn resource_tracks(&self, resource: &Value) -> Result<Vec<YtTrackItem>, String> {
         match resource["kind"].as_str() {
-            Some("track") => Ok(parse_track(&resource).into_iter().collect()),
+            Some("track") => Ok(parse_track(resource).into_iter().collect()),
             Some("playlist") => {
                 let stubs = resource["tracks"].as_array().cloned().unwrap_or_default();
                 let missing: Vec<String> = stubs
@@ -366,6 +408,55 @@ fn collection(page: &Value) -> Vec<YtTrackItem> {
         .map(|entry| entry.get("track").unwrap_or(entry))
         .filter_map(parse_track)
         .collect()
+}
+
+fn playlists(page: &Value) -> Vec<ScPlaylist> {
+    page["collection"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(parse_playlist)
+        .collect()
+}
+
+pub(super) fn parse_playlist(playlist: &Value) -> Option<ScPlaylist> {
+    if playlist["kind"].as_str() != Some("playlist") {
+        return None;
+    }
+    let url = playlist["permalink_url"]
+        .as_str()
+        .filter(|url| is_soundcloud_url(url))?;
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let title = text(&playlist["title"])?;
+    let count = playlist["track_count"].as_u64().unwrap_or(0);
+    if count == 0 {
+        return None;
+    }
+    // Без своей обложки берётся обложка первого трека или аватар автора.
+    let thumbnail = text(&playlist["artwork_url"])
+        .or_else(|| text(&playlist["tracks"][0]["artwork_url"]))
+        .or_else(|| text(&playlist["user"]["avatar_url"]))
+        .filter(|url| url.starts_with("https://"))
+        .map(|url| large_artwork(&url));
+    let album = playlist["is_album"].as_bool().unwrap_or(false)
+        || matches!(
+            playlist["set_type"].as_str(),
+            Some("album" | "ep" | "single" | "compilation")
+        );
+    Some(ScPlaylist {
+        url: url.to_owned(),
+        title,
+        author: text(&playlist["user"]["username"]).unwrap_or_else(|| "SoundCloud".into()),
+        track_count: u32::try_from(count).unwrap_or(u32::MAX),
+        thumbnail,
+        album,
+    })
 }
 
 pub(super) fn parse_track(track: &Value) -> Option<YtTrackItem> {
@@ -678,6 +769,77 @@ mod tests {
             let tracks = api.popular().unwrap();
             assert_eq!(tracks[0].title, expected);
         }
+    }
+
+    #[test]
+    fn playlists_come_with_tracks_and_profiles_show_their_playlists() {
+        let playlist = |id: u64, title: &str, extra: Value| {
+            let mut value = json!({"kind": "playlist", "id": id, "title": title,
+                "permalink_url": format!("https://soundcloud.com/u/sets/{id}"),
+                "track_count": 3, "user": {"username": "Owner", "avatar_url": "https://i1.sndcdn.com/avatars-a-large.jpg"}});
+            for (key, item) in extra.as_object().unwrap() {
+                value[key] = item.clone();
+            }
+            value
+        };
+        let server = Server::start(move |request| {
+            let path = path(request);
+            if path.starts_with("/search/playlists?") {
+                assert!(path.contains("q=phonk"));
+                return json_response(json!({"collection": [
+                    playlist(1, "Own art", json!({"artwork_url": "https://i1.sndcdn.com/artworks-p-large.jpg"})),
+                    playlist(2, "First track art", json!({"artwork_url": null,
+                        "tracks": [{"artwork_url": "https://i1.sndcdn.com/artworks-t-large.jpg"}]})),
+                    playlist(3, "Album", json!({"set_type": "album"})),
+                    playlist(4, "Empty", json!({"track_count": 0})),
+                ]}));
+            }
+            if path.starts_with("/search/tracks?") {
+                return json_response(
+                    json!({"collection": [{"id": 9, "kind": "track", "title": "Song",
+                    "permalink_url": "https://soundcloud.com/u/song", "user": {"username": "Owner"}}]}),
+                );
+            }
+            if path.starts_with("/resolve?") {
+                return json_response(json!({"kind": "user", "id": 77}));
+            }
+            if path.starts_with("/users/77/playlists?") {
+                return json_response(
+                    json!({"collection": [playlist(5, "Profile set", json!({}))]}),
+                );
+            }
+            if path.starts_with("/users/77/tracks?") {
+                return json_response(json!({"collection": []}));
+            }
+            response("404 Not Found", "", b"")
+        });
+        let base = origin(&server);
+        let api = Api::new(&base, &base, None);
+        *api.client_id.lock().unwrap() = Some(CLIENT_ID.into());
+
+        let (playlists, tracks) = api.find("phonk").unwrap();
+        let titles: Vec<_> = playlists.iter().map(|p| p.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Own art", "First track art", "Album"],
+            "пустой плейлист скрыт"
+        );
+        assert_eq!(
+            playlists[0].thumbnail.as_deref(),
+            Some("https://i1.sndcdn.com/artworks-p-t500x500.jpg")
+        );
+        assert_eq!(
+            playlists[1].thumbnail.as_deref(),
+            Some("https://i1.sndcdn.com/artworks-t-t500x500.jpg"),
+            "без своей обложки берётся обложка первого трека"
+        );
+        assert!(playlists[2].album && !playlists[0].album);
+        assert_eq!(playlists[0].author, "Owner");
+        assert_eq!(playlists[0].track_count, 3);
+        assert_eq!(tracks.len(), 1);
+
+        let (profile, _) = api.find("https://soundcloud.com/owner").unwrap();
+        assert_eq!(profile[0].title, "Profile set");
     }
 
     #[test]

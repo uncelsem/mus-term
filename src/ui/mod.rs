@@ -7,7 +7,7 @@ pub mod input;
 pub mod keymap;
 pub mod list_pane;
 pub mod player_pane;
-mod sc_view;
+pub(crate) mod sc_view;
 pub mod settings;
 pub mod terminal_graphics;
 pub mod text_input;
@@ -151,7 +151,7 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         SourceTab::Radio if app.radio_busy => "Загрузка…".into(),
         SourceTab::Radio => app.radio_stations.len().to_string(),
         SourceTab::SoundCloud if app.soundcloud.busy => "Поиск…".into(),
-        SourceTab::SoundCloud => app.soundcloud.tracks.len().to_string(),
+        SourceTab::SoundCloud => app.soundcloud.len().to_string(),
     };
     let width = icons::cells(&count);
     if area.width >= 50_u16.saturating_add(width) {
