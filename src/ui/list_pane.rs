@@ -459,7 +459,9 @@ pub fn heart_glyph(heart: Heart) -> (&'static str, Style) {
 fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, area: Rect) {
     let state = &app.soundcloud;
     if state.tracks.is_empty() {
-        let msg = if state.busy {
+        let msg = if state.busy && state.title == crate::app::soundcloud::POPULAR_TITLE {
+            "загружаю популярное на soundcloud…".to_string()
+        } else if state.busy {
             "ищу на soundcloud…".to_string()
         } else if let Some(error) = &state.error {
             error.clone()
@@ -483,6 +485,24 @@ fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
 
+    let mut area = area;
+    if !state.title.is_empty() && area.height > 8 {
+        let title = take_line(&mut area);
+        let label = if state.busy {
+            format!("{} · обновляю…", state.title)
+        } else {
+            state.title.clone()
+        };
+        frame.render_widget(
+            Paragraph::new(label).style(
+                Style::default()
+                    .fg(Color::Rgb(150, 161, 181))
+                    .add_modifier(Modifier::BOLD),
+            ),
+            title,
+        );
+        take_line(&mut area);
+    }
     super::sc_view::draw_grid(frame, app, area);
 }
 
