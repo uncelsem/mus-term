@@ -58,6 +58,27 @@ pub struct TrackDecoder {
     eof_reached: bool,
 }
 
+/// Symphonia берёт длительность из `moov`, а у фрагментированного MP4 там лишь первый
+/// фрагмент: такой трек показывался бы как 2–10 секунд, хотя играет целиком.
+fn full_duration(source: &TrackSource, hint: Option<u64>, probed: Option<u64>) -> Option<u64> {
+    let probed = probed?;
+    if let TrackSource::Local(path) = source
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(super::mp4::is_mp4_extension)
+        && let Some(full) = super::mp4::fragmented_duration_ms(path)
+        && full > probed
+    {
+        return Some(full);
+    }
+    // У потоков известна длительность из каталога: она надёжнее заголовка первого фрагмента.
+    match hint {
+        Some(hint) if hint > probed + 1500 => Some(hint),
+        _ => Some(probed),
+    }
+}
+
 fn build_codec_registry() -> CodecRegistry {
     let mut reg = CodecRegistry::new();
     symphonia::default::register_enabled_codecs(&mut reg);
@@ -173,6 +194,7 @@ impl TrackDecoder {
                 .map(|n| (n as u128 * 1000 / src_rate as u128) as u64)
                 .or(playable.duration_ms)
         };
+        let duration_ms = full_duration(&playable.source, playable.duration_ms, duration_ms);
 
         let registry = build_codec_registry();
         let decoder = registry

@@ -1,6 +1,7 @@
 pub mod decode;
 #[cfg(windows)]
 pub mod exclusive;
+pub mod mp4;
 pub mod shared;
 
 use crate::core::queue::QueueTransition;
