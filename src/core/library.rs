@@ -578,6 +578,12 @@ fn inspect_cached(
         channels = props.channels().map(|c| c as u16);
         bit_depth = props.bit_depth();
         bitrate_kbps = props.audio_bitrate().or_else(|| props.overall_bitrate());
+        if crate::core::audio::mp4::is_mp4_extension(&ext)
+            && let Some(full) = crate::core::audio::mp4::fragmented_duration_ms(path)
+            && duration_ms.is_none_or(|probed| full > probed)
+        {
+            duration_ms = Some(full);
+        }
 
         if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
             if let Some(t) = tag.title() {
