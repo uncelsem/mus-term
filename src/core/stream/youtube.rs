@@ -348,6 +348,7 @@ pub fn spawn_resolver(name: &str, responses: Sender<ResolveResponse>) -> Sender<
                         &request.item,
                         request.force_refresh,
                         &request.session,
+                        false,
                     )
                 };
                 let result = if super::soundcloud::is_soundcloud(&request.item) {
@@ -396,8 +397,18 @@ fn runtime_warning(message: &str) -> bool {
 }
 
 /// Поток трека YouTube Music без аккаунта: прямая ссылка, а при необходимости yt-dlp.
-pub(crate) fn resolve_guest(item: &YtTrackItem) -> Result<ResolvedSource, String> {
-    yt_resolve(&innertube::player_agent(), item, false, &Session::Guest)
+/// `for_saving`: выбрать M4A, чтобы в сохранённый файл записались теги и обложка.
+pub(crate) fn resolve_guest(
+    item: &YtTrackItem,
+    for_saving: bool,
+) -> Result<ResolvedSource, String> {
+    yt_resolve(
+        &innertube::player_agent(),
+        item,
+        false,
+        &Session::Guest,
+        for_saving,
+    )
 }
 
 fn yt_resolve(
@@ -405,6 +416,7 @@ fn yt_resolve(
     item: &YtTrackItem,
     force_refresh: bool,
     session: &Session,
+    prefer_m4a: bool,
 ) -> Result<ResolvedSource, String> {
     if !valid_video_id(&item.id) {
         return Err("Некорректный идентификатор видео YouTube".into());
@@ -412,7 +424,7 @@ fn yt_resolve(
     let helper = find_yt_dlp();
     if (session.cookies().is_none() || helper.is_none())
         && let Some(root) = innertube::fetch_player(agent, &item.id)
-        && let Some(audio) = innertube::direct_audio(&root)
+        && let Some(audio) = innertube::direct_audio_with(&root, prefer_m4a)
     {
         let mut item = item.clone();
         let details = &root["videoDetails"];
@@ -476,7 +488,11 @@ fn yt_resolve(
         // Preserve the helper's compatible clients in the same process.
         "youtube:player_client=android_vr,ios,web,default",
         "-f",
-        "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
+        if prefer_m4a {
+            "bestaudio[ext=m4a]/bestaudio"
+        } else {
+            "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio"
+        },
         "--print",
         "%(.{url,ext,http_headers,duration,thumbnail,artist,uploader,title})j",
         url.as_str(),

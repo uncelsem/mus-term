@@ -42,7 +42,11 @@ impl ScState {
     pub fn heart(&self, id: &str) -> Heart {
         if self.saving.contains(id) {
             Heart::Saving
-        } else if self.saved.contains_key(id) {
+        } else if self
+            .saved
+            .get(id)
+            .is_some_and(|path| !soundcloud::is_untaggable(path))
+        {
             Heart::Saved
         } else {
             Heart::Empty
@@ -191,7 +195,8 @@ impl App {
     /// Сердечко сохраняет трек файлом в папку «SoundCloud» или «YouTube Music» библиотеки.
     pub fn save_soundcloud_track(&mut self, item: YtTrackItem) {
         if let Some(path) = self.soundcloud.saved.get(&item.id) {
-            if path.is_file() {
+            // WebM без тегов и обложки сердечко пересохраняет в M4A.
+            if path.is_file() && !soundcloud::is_untaggable(path) {
                 let message = format!("Уже в библиотеке: {}", path.display());
                 self.set_status(message);
                 return;

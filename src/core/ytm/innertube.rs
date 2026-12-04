@@ -269,7 +269,8 @@ pub fn fetch_player(agent: &ureq::Agent, video_id: &str) -> Option<Value> {
     serde_json::from_reader(response.body_mut().as_reader().take(MAX_RESPONSE)).ok()
 }
 
-pub fn direct_audio(root: &Value) -> Option<DirectAudio<'_>> {
+/// `prefer_m4a`: для сохранения в библиотеку M4A важнее битрейта, в него пишутся теги.
+pub fn direct_audio_with(root: &Value, prefer_m4a: bool) -> Option<DirectAudio<'_>> {
     if root
         .pointer("/playabilityStatus/status")
         .and_then(Value::as_str)
@@ -313,7 +314,7 @@ pub fn direct_audio(root: &Value) -> Option<DirectAudio<'_>> {
                 },
             ))
         })
-        .max_by_key(|(bitrate, webm, _)| (*bitrate, *webm))
+        .max_by_key(|(bitrate, webm, _)| (prefer_m4a && !*webm, *bitrate, *webm))
         .map(|(_, _, audio)| audio)
 }
 
@@ -518,14 +519,19 @@ mod tests {
                 audio(opus, 120, "https://example.com/low"),
             ]}
         });
-        let selected = direct_audio(&root).unwrap();
+        let selected = direct_audio_with(&root, false).unwrap();
         assert_eq!(
             (selected.url, selected.ext, selected.duration_ms),
             ("https://example.com/opus", "webm", 123456)
         );
+        // Для сохранения берётся M4A: в него пишутся теги и обложка.
+        assert_eq!(
+            direct_audio_with(&root, true).unwrap().url,
+            "https://example.com/aac"
+        );
         root["streamingData"]["adaptiveFormats"][3]["bitrate"] = json!(192);
-        assert_eq!(direct_audio(&root).unwrap().ext, "m4a");
+        assert_eq!(direct_audio_with(&root, false).unwrap().ext, "m4a");
         root["playabilityStatus"]["status"] = json!("LOGIN_REQUIRED");
-        assert!(direct_audio(&root).is_none());
+        assert!(direct_audio_with(&root, false).is_none());
     }
 }
