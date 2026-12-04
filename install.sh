@@ -88,13 +88,38 @@ fi
 mkdir -p "$BIN_DIR"
 TMP_FILE="${BIN_PATH}.tmp"
 trap 'rm -f "$TMP_FILE"' EXIT
-if command -v curl >/dev/null 2>&1; then
-    curl -fL --progress-bar "$DOWNLOAD_URL" -o "$TMP_FILE"
-elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$TMP_FILE" "$DOWNLOAD_URL"
-else
-    echo "Error: curl or wget is required." >&2
-    exit 1
+fetch() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL --progress-bar "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$2" "$1"
+    else
+        echo "Error: curl or wget is required." >&2
+        exit 1
+    fi
+}
+
+fetch_text() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$1"
+    else
+        wget -qO- "$1"
+    fi
+}
+
+if ! fetch "$DOWNLOAD_URL" "$TMP_FILE"; then
+    # The newest release can miss a platform (for example when no macOS
+    # machine was free to build it): take the file from the latest release
+    # that has it.
+    echo "The latest release has no ${ASSET}, looking in earlier releases..."
+    FALLBACK_URL="$(fetch_text "https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=20" \
+        | grep -o "\"browser_download_url\": *\"[^\"]*/${ASSET}\"" \
+        | head -n 1 \
+        | sed 's/.*"\(https[^"]*\)"$/\1/')"
+    if [ -z "$FALLBACK_URL" ] || ! fetch "$FALLBACK_URL" "$TMP_FILE"; then
+        echo "Error: could not download ${ASSET}. Try again in a few minutes." >&2
+        exit 1
+    fi
 fi
 
 chmod +x "$TMP_FILE"
