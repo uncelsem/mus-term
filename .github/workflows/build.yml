@@ -61,6 +61,7 @@ jobs:
   build-macos:
     name: macOS (Apple Silicon + Intel)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -114,7 +115,15 @@ jobs:
     name: Publish GitHub Release
     # Every push to main (and every v* tag) publishes a release, so the install
     # scripts always download the newest build from releases/latest.
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    # GitHub sometimes has no free macOS machines: Linux and Windows still ship,
+    # and the macOS binary is attached whenever its job succeeded.
+    if: >-
+      always()
+      && github.event_name == 'push'
+      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      && needs.build-linux-x64.result == 'success'
+      && needs.build-linux-arm64.result == 'success'
+      && needs.build-windows-x64.result == 'success'
     needs: [build-linux-x64, build-linux-arm64, build-macos, build-windows-x64]
     runs-on: ubuntu-latest
     concurrency:
@@ -151,6 +160,7 @@ jobs:
           name: mus-term ${{ steps.tag.outputs.name }}
           generate_release_notes: true
           make_latest: true
+          fail_on_unmatched_files: false
           files: |
             artifacts/music-linux-x86_64
             artifacts/music-linux-aarch64
