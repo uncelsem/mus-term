@@ -148,7 +148,8 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
             (None, Some(url)) => app.soundcloud.playlist_heart(url),
             (None, None) => crate::app::soundcloud::Heart::Empty,
         };
-        let (badge, badge_style) = heart_glyph(heart);
+        let icons = app.icon_set();
+        let (badge, badge_style) = heart_glyph(heart, icons);
         let marker = if is_playing { "▶ " } else { "" };
         let title = format!("{marker}{}", card.title);
         let title_width = rect.width.saturating_sub(2);

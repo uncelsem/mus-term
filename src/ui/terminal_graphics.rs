@@ -14,13 +14,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-pub use probe::probe;
+pub use probe::{legacy_windows_console, probe};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GraphicsProtocol {
     Kitty,
     Sixel,
     ITerm2,
+    /// Старая консоль Windows: картинка рисуется функциями GDI прямо в окно консоли.
+    Gdi,
     #[default]
     None,
 }
@@ -95,6 +97,7 @@ impl TerminalCaps {
             GraphicsProtocol::Kitty => "Графика · Kitty".into(),
             GraphicsProtocol::Sixel => "Графика · Sixel".into(),
             GraphicsProtocol::ITerm2 => "Графика · iTerm2".into(),
+            GraphicsProtocol::Gdi => "Графика · консоль Windows (GDI)".into(),
             GraphicsProtocol::None => format!("Графика · Pixel · {}", self.reason),
         }
     }
@@ -177,7 +180,12 @@ impl Job {
                 self.key.mode,
                 f32::from(self.key.phase) * TAU / f32::from(self.protocol.cycle_frames()),
             ),
-            RasterSource::Thumbnail(image) if self.protocol == GraphicsProtocol::Sixel => {
+            RasterSource::Thumbnail(image)
+                if matches!(
+                    self.protocol,
+                    GraphicsProtocol::Sixel | GraphicsProtocol::Gdi
+                ) =>
+            {
                 image::imageops::resize(
                     &*image,
                     width,
@@ -532,7 +540,7 @@ impl GraphicsManager {
     fn requires_clear(&self) -> bool {
         matches!(
             self.caps.protocol,
-            GraphicsProtocol::Sixel | GraphicsProtocol::ITerm2
+            GraphicsProtocol::Sixel | GraphicsProtocol::ITerm2 | GraphicsProtocol::Gdi
         ) && !self.active.is_empty()
             && (self.invalidated
                 || self.active.iter().any(|(surface, placement)| {
@@ -571,6 +579,20 @@ impl GraphicsManager {
     }
 
     pub fn present(&mut self, mut writer: impl Write) -> io::Result<()> {
+        if self.caps.protocol == GraphicsProtocol::Gdi {
+            // Консоль сама перерисовывает текст и может затереть картинку:
+            // выводим все картинки на каждом кадре.
+            writer.flush()?;
+            if let Some(cell) = self.caps.cell {
+                for (surface, placement) in &self.wanted {
+                    if let Some(ready) = self.surfaces.get(surface).and_then(|s| s.ready.as_ref()) {
+                        gdi::blit(placement.rect, cell, ready.key.size, &ready.data);
+                    }
+                }
+            }
+            self.active.clone_from(&self.wanted);
+            return Ok(());
+        }
         let mut changed = self
             .wanted
             .iter()
@@ -591,7 +613,7 @@ impl GraphicsManager {
                 GraphicsProtocol::Kitty => kitty(&mut writer, placement.id, rect, &ready.data)?,
                 GraphicsProtocol::Sixel => writer.write_all(&ready.data)?,
                 GraphicsProtocol::ITerm2 => iterm(&mut writer, rect, &ready.data)?,
-                GraphicsProtocol::None => {}
+                GraphicsProtocol::Gdi | GraphicsProtocol::None => {}
             }
         }
         writer.write_all(b"\x1b8")?;
@@ -612,13 +634,91 @@ impl GraphicsManager {
 pub fn erase_all(protocol: GraphicsProtocol, mut writer: impl Write) -> io::Result<()> {
     match protocol {
         GraphicsProtocol::Kitty => writer.write_all(KITTY_DELETE_ALL)?,
-        GraphicsProtocol::Sixel | GraphicsProtocol::ITerm2 => writer.write_all(b"\x1b[2J")?,
+        GraphicsProtocol::Sixel | GraphicsProtocol::ITerm2 | GraphicsProtocol::Gdi => {
+            writer.write_all(b"\x1b[2J")?
+        }
         GraphicsProtocol::None => {}
     }
     writer.flush()
 }
 
 const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
+
+/// Рисование картинок прямо в окно старой консоли Windows.
+#[cfg(windows)]
+mod gdi {
+    use ratatui::layout::Rect;
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, ReleaseDC, SRCCOPY,
+        StretchDIBits,
+    };
+    use windows_sys::Win32::System::Console::GetConsoleWindow;
+
+    /// `pixels`: BGRA сверху вниз размером `size`; `rect` в ячейках, `cell` — ячейка в пикселях.
+    pub(super) fn blit(rect: Rect, cell: (u16, u16), size: (u32, u32), pixels: &[u8]) {
+        let (width, height) = (size.0 as i32, size.1 as i32);
+        if width <= 0 || height <= 0 || pixels.len() < (size.0 * size.1 * 4) as usize {
+            return;
+        }
+        let x = i32::from(rect.x) * i32::from(cell.0);
+        let y = i32::from(rect.y) * i32::from(cell.1);
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Отрицательная высота: строки идут сверху вниз.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            ..Default::default()
+        };
+        // Окно и контекст принадлежат консоли; контекст возвращается сразу после рисования.
+        unsafe {
+            let window = GetConsoleWindow();
+            if window.is_null() {
+                return;
+            }
+            let dc = GetDC(window);
+            if dc.is_null() {
+                return;
+            }
+            StretchDIBits(
+                dc,
+                x,
+                y,
+                width,
+                height,
+                0,
+                0,
+                width,
+                height,
+                pixels.as_ptr().cast(),
+                &info,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            );
+            ReleaseDC(window, dc);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod gdi {
+    pub(super) fn blit(
+        _rect: ratatui::layout::Rect,
+        _cell: (u16, u16),
+        _size: (u32, u32),
+        _pixels: &[u8],
+    ) {
+    }
+}
 
 fn kitty_delete(mut writer: impl Write, id: u32) -> io::Result<()> {
     // Lowercase removes the placement. Uppercase also releases its image data.
@@ -683,6 +783,15 @@ fn encode(
     background: [u8; 3],
 ) -> io::Result<Vec<u8>> {
     let (width, height) = image.dimensions();
+    if protocol == GraphicsProtocol::Gdi {
+        // Готовые пиксели BGRA для StretchDIBits; прозрачность смешана с фоном консоли.
+        composite_background(&mut image, background);
+        let mut pixels = image.into_raw();
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        return Ok(pixels);
+    }
     if protocol == GraphicsProtocol::Sixel {
         use icy_sixel::{EncodeOptions, PixelAspectRatio, SixelImage};
         composite_background(&mut image, background);
@@ -1042,6 +1151,21 @@ mod tests {
     }
 
     #[test]
+    fn gdi_pixels_are_bgra_over_the_console_background() {
+        let mut image = RgbaImage::new(2, 1);
+        image.put_pixel(0, 0, image::Rgba([200, 100, 50, 255]));
+        image.put_pixel(1, 0, image::Rgba([255, 255, 255, 0]));
+        let pixels = encode(
+            GraphicsProtocol::Gdi,
+            image,
+            CoverMode::StaticGlow,
+            [12, 12, 12],
+        )
+        .unwrap();
+        assert_eq!(pixels, [50, 100, 200, 255, 12, 12, 12, 255]);
+    }
+
+    #[test]
     fn sixel_composites_transparent_and_antialiased_pixels_over_terminal_background() {
         let background = [12; 3];
         let rgba = [[255, 0, 0, 0], [112, 62, 12, 128], [20, 40, 60, 255]];
@@ -1194,7 +1318,8 @@ mod tests {
         for (palette, name, label) in [
             (GlyphPalette::Ascii, "ASCII", "g:ascii"),
             (GlyphPalette::HalfBlock, "Pixel", "g:pixel"),
-            (GlyphPalette::Pixel, "HD", "g:hd"),
+            // Без графики в терминале надпись честно показывает замену: HD → pixel.
+            (GlyphPalette::Pixel, "HD", "g:hd→pixel"),
         ] {
             app.config.glyph_palette = palette;
             assert_eq!(palette.display_name(), name);

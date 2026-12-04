@@ -53,7 +53,7 @@ fn draw_track_info(frame: &mut Frame, app: &mut App, artist_area: Rect, title_ar
     let heart = app
         .current_soundcloud_track()
         .filter(|item| playing == Some(ytm_track_id(&item.id)))
-        .map(|item| list_pane::heart_glyph(app.soundcloud.heart(&item.id)));
+        .map(|item| list_pane::heart_glyph(app.soundcloud.heart(&item.id), app.icon_set()));
 
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -97,7 +97,7 @@ fn draw_track_info(frame: &mut Frame, app: &mut App, artist_area: Rect, title_ar
 }
 
 fn draw_controls(frame: &mut Frame, app: &mut App, btn_area: Rect, aux_area: Rect) {
-    let icons = ControlIcons::for_set(app.config.icon_set);
+    let icons = ControlIcons::for_set(app.icon_set());
     let is_playing = app.snapshot.state == TransportState::Playing;
     let play_glyph = if is_playing { "||" } else { icons.play };
 

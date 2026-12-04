@@ -246,10 +246,7 @@ pub fn mode_buttons(app: &App, view: String) -> Vec<(String, HitAction)> {
             format!("v:{}", app.config.cover_mode.label()),
             HitAction::CoverMode,
         ),
-        (
-            format!("g:{}", app.config.glyph_palette.label()),
-            HitAction::GlyphMode,
-        ),
+        (glyph_label(app), HitAction::GlyphMode),
         (
             format!("e:{}", app.config.visualizer_mode.label()),
             HitAction::Visualizer,
@@ -351,6 +348,16 @@ fn draw_buttons(frame: &mut Frame, app: &mut App, area: Rect, buttons: &[(String
     }
 }
 
+/// «g:hd», а если терминал картинки не показывает — «g:hd→pixel», чтобы режим не обманывал.
+fn glyph_label(app: &App) -> String {
+    let palette = app.config.glyph_palette;
+    let effective = app.graphics.caps().effective(palette);
+    if effective == palette {
+        format!("g:{}", palette.label())
+    } else {
+        format!("g:{}→{}", palette.label(), effective.label())
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

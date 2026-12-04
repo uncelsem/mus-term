@@ -6,7 +6,11 @@ use std::time::{Duration, Instant};
 const QUERY: &[u8] =
     b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t\x1b[14t\x1b[c\x1b]11;?\x1b\\";
 const OSC_BACKGROUND: &[u8] = b"\x1b]11;";
-const DEADLINE: Duration = Duration::from_millis(180);
+// Ответы через ConPTY (Windows Terminal) или SSH приходят с задержкой: ждём дольше,
+// но заканчиваем сразу, как только пришёл ответ на последний вопрос.
+const DEADLINE: Duration = Duration::from_millis(600);
+/// После DA1 ждём цвет фона не дольше этого: его сообщают не все терминалы.
+const BACKGROUND_GRACE: Duration = Duration::from_millis(60);
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
 
@@ -20,6 +24,8 @@ pub(super) struct Geometry {
 struct Replies {
     kitty: bool,
     sixel: bool,
+    /// Пришёл ответ DA1: на все графические вопросы терминал уже ответил.
+    da1: bool,
     cell: Option<(u16, u16)>,
     window: Option<(u16, u16)>,
     background: Option<[u8; 3]>,
@@ -50,6 +56,7 @@ impl Replies {
         match params[end] {
             b'c' => {
                 let attributes = numbers(values.strip_prefix('?')?)?;
+                self.da1 = true;
                 // The first value is the terminal class, not an option.
                 self.sixel |= attributes.get(1..)?.contains(&4);
             }
@@ -72,8 +79,13 @@ impl Replies {
         iterm: bool,
         windows_terminal: bool,
         geometry: Geometry,
+        gdi_cell: Option<(u16, u16)>,
     ) -> TerminalCaps {
-        let fallback = if windows_terminal { [12; 3] } else { [0; 3] };
+        let fallback = if windows_terminal || gdi_cell.is_some() {
+            [12; 3]
+        } else {
+            [0; 3]
+        };
         let background = self.background.unwrap_or(fallback);
         let unavailable = |reason| TerminalCaps::unavailable(reason, background);
         if !tty {
@@ -85,6 +97,14 @@ impl Replies {
             GraphicsProtocol::ITerm2
         } else if self.sixel {
             GraphicsProtocol::Sixel
+        } else if let Some(cell) = gdi_cell {
+            // Старая консоль Windows: картинки рисуются прямо в её окно.
+            return TerminalCaps {
+                protocol: GraphicsProtocol::Gdi,
+                cell: Some(cell),
+                background,
+                reason: "",
+            };
         } else {
             return unavailable("терминал не подтвердил графический протокол");
         };
@@ -193,12 +213,28 @@ fn known_iterm(program: Option<&str>, terminal: Option<&str>, wezterm: Option<&s
     }) || wezterm.is_some_and(|path| !path.is_empty())
 }
 
+/// Старая консоль Windows (cmd.exe или PowerShell без Windows Terminal): её шрифт
+/// не знает многих символов (♥ ▶ ⏮), а картинки она не показывает вовсе.
+pub fn legacy_windows_console() -> bool {
+    cfg!(windows)
+        && [
+            "WT_SESSION",
+            "TERM_PROGRAM",
+            "WEZTERM_EXECUTABLE",
+            "ALACRITTY_WINDOW_ID",
+            "ConEmuPID",
+            "KITTY_WINDOW_ID",
+        ]
+        .iter()
+        .all(|name| std::env::var_os(name).is_none())
+}
+
 pub fn probe(writer: &mut impl Write) -> (TerminalCaps, Vec<Event>) {
     let tty = io::stdin().is_terminal() && io::stdout().is_terminal();
     let windows_terminal = std::env::var_os("WT_SESSION").is_some();
     if !tty {
         return (
-            Replies::default().caps(false, false, windows_terminal, Geometry::default()),
+            Replies::default().caps(false, false, windows_terminal, Geometry::default(), None),
             vec![],
         );
     }
@@ -208,10 +244,59 @@ pub fn probe(writer: &mut impl Write) -> (TerminalCaps, Vec<Event>) {
         std::env::var("WEZTERM_EXECUTABLE").ok().as_deref(),
     );
     let (replies, input) = platform_probe(writer).unwrap_or_default();
+    let geometry = platform_geometry();
+    let gdi_cell = gdi_cell(&geometry);
     (
-        replies.caps(true, iterm, windows_terminal, platform_geometry()),
+        replies.caps(true, iterm, windows_terminal, geometry, gdi_cell),
         input,
     )
+}
+
+/// Ответы собраны: DA1 пришёл, и есть цвет фона или его уже нет смысла ждать.
+fn replies_complete(bytes: &[u8], da1_seen_at: &mut Option<Instant>) -> bool {
+    let (replies, _) = split_replies(bytes);
+    if !replies.da1 {
+        return false;
+    }
+    let seen = *da1_seen_at.get_or_insert_with(Instant::now);
+    replies.background.is_some() || seen.elapsed() >= BACKGROUND_GRACE
+}
+
+/// Ячейка старой консоли в пикселях по размеру её окна: не зависит от масштаба экрана.
+#[cfg(windows)]
+fn gdi_cell(geometry: &Geometry) -> Option<(u16, u16)> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::System::Console::GetConsoleWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    if !legacy_windows_console() {
+        return None;
+    }
+    let (cols, rows) = geometry.grid?;
+    // Окно принадлежит консоли; функция только читает размер его клиентской области.
+    let (width, height) = unsafe {
+        let window = GetConsoleWindow();
+        if window.is_null() {
+            return None;
+        }
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetClientRect(window, &mut rect) == 0 {
+            return None;
+        }
+        (rect.right - rect.left, rect.bottom - rect.top)
+    };
+    let width = u16::try_from(width).ok()?;
+    let height = u16::try_from(height).ok()?;
+    valid_cell(width.checked_div(cols)?, height.checked_div(rows)?).or(geometry.fallback)
+}
+
+#[cfg(not(windows))]
+fn gdi_cell(_geometry: &Geometry) -> Option<(u16, u16)> {
+    None
 }
 
 fn start(writer: &mut impl Write) -> io::Result<Instant> {
@@ -245,7 +330,14 @@ fn platform_probe(writer: &mut impl Write) -> io::Result<(Replies, Vec<Event>)> 
     let deadline = start(writer)?;
     let mut bytes = Vec::new();
     let mut buffer = [0; 1024];
-    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+    let mut da1_seen_at = None;
+    while let Some(mut left) = deadline.checked_duration_since(Instant::now()) {
+        if replies_complete(&bytes, &mut da1_seen_at) {
+            break;
+        }
+        if da1_seen_at.is_some() {
+            left = left.min(BACKGROUND_GRACE);
+        }
         let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
         let timeout = Timespec {
             tv_sec: 0,
@@ -330,9 +422,29 @@ fn platform_probe(writer: &mut impl Write) -> io::Result<(Replies, Vec<Event>)> 
             None
         };
         let deadline = start(writer)?;
+        // Символы ответа терминала: ConPTY передаёт их как нажатия без виртуальной клавиши.
+        let reply_bytes = |captured: &[INPUT_RECORD]| -> Vec<u8> {
+            captured
+                .iter()
+                .filter(|record| u32::from(record.EventType) == KEY_EVENT)
+                .filter_map(|record| {
+                    let key = record.Event.KeyEvent;
+                    (key.bKeyDown != 0 && key.wVirtualKeyCode == 0)
+                        .then(|| u8::try_from(key.uChar.UnicodeChar).ok())
+                        .flatten()
+                })
+                .collect()
+        };
         let mut captured = Vec::new();
         let mut records = [INPUT_RECORD::default(); 128];
-        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let mut da1_seen_at = None;
+        while let Some(mut left) = deadline.checked_duration_since(Instant::now()) {
+            if replies_complete(&reply_bytes(&captured), &mut da1_seen_at) {
+                break;
+            }
+            if da1_seen_at.is_some() {
+                left = left.min(BACKGROUND_GRACE);
+            }
             if WaitForSingleObject(handle, (left.as_millis() as u32).max(1)) != WAIT_OBJECT_0 {
                 break;
             }
@@ -608,13 +720,35 @@ mod tests {
     #[test]
     fn osc_11_overrides_the_host_background_fallback() {
         let caps = |replies: &Replies, windows_terminal| {
-            replies.caps(true, true, windows_terminal, Geometry::default())
+            replies.caps(true, true, windows_terminal, Geometry::default(), None)
         };
         let replies = Replies::default();
         assert_eq!(caps(&replies, true).background(), [12; 3]);
         assert_eq!(caps(&replies, false).background(), [0; 3]);
         let (replies, _) = split_replies(b"\x1b]11;#223344\x07");
         assert_eq!(caps(&replies, true).background(), [0x22, 0x33, 0x44]);
+    }
+
+    #[test]
+    fn legacy_windows_console_draws_with_gdi_only_without_real_graphics() {
+        let mut replies = Replies::default();
+        let caps = replies.caps(true, false, false, Geometry::default(), Some((8, 16)));
+        assert_eq!(caps.protocol(), GraphicsProtocol::Gdi);
+        assert_eq!(caps.cell_size(), Some((8, 16)));
+        assert_eq!(
+            caps.effective(crate::core::types::GlyphPalette::Pixel),
+            crate::core::types::GlyphPalette::Pixel,
+            "HD работает"
+        );
+        replies.sixel = true;
+        replies.cell = Some((9, 18));
+        assert_eq!(
+            replies
+                .caps(true, false, false, Geometry::default(), Some((8, 16)))
+                .protocol(),
+            GraphicsProtocol::Sixel,
+            "настоящая графика терминала важнее"
+        );
     }
 
     #[test]
@@ -637,17 +771,19 @@ mod tests {
             grid: Some((120, 40)),
             fallback: Some((6, 12)),
         };
-        let caps = replies.caps(true, false, false, geometry());
+        let caps = replies.caps(true, false, false, geometry(), None);
         assert_eq!(caps.protocol(), GraphicsProtocol::Sixel);
         assert_eq!(caps.cell, Some((9, 19)));
         let (replies, _) = split_replies(b"\x1b[?64;4c\x1b[4;720;960t");
         assert_eq!(
-            replies.caps(true, false, false, geometry()).cell,
+            replies.caps(true, false, false, geometry(), None).cell,
             Some((8, 18))
         );
         let (replies, _) = split_replies(b"\x1b[?4;44;14c");
         assert_eq!(
-            replies.caps(true, false, false, geometry()).protocol(),
+            replies
+                .caps(true, false, false, geometry(), None)
+                .protocol(),
             GraphicsProtocol::None
         );
     }
@@ -665,20 +801,24 @@ mod tests {
             fallback: Some((8, 16)),
         };
         assert_eq!(
-            replies.caps(true, true, false, geometry()).protocol(),
+            replies.caps(true, true, false, geometry(), None).protocol(),
             GraphicsProtocol::ITerm2
         );
         assert_eq!(
-            replies.caps(false, true, false, geometry()).protocol(),
-            GraphicsProtocol::None
-        );
-        assert_eq!(
-            replies.caps(true, false, false, geometry()).protocol(),
+            replies
+                .caps(false, true, false, geometry(), None)
+                .protocol(),
             GraphicsProtocol::None
         );
         assert_eq!(
             replies
-                .caps(true, true, false, Geometry::default())
+                .caps(true, false, false, geometry(), None)
+                .protocol(),
+            GraphicsProtocol::None
+        );
+        assert_eq!(
+            replies
+                .caps(true, true, false, Geometry::default(), None)
                 .protocol(),
             GraphicsProtocol::None
         );

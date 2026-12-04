@@ -147,6 +147,10 @@ pub struct App {
     pub volume_drag: Option<ratatui::layout::Rect>,
     /// Удаление ждёт подтверждения повторным нажатием.
     pending_delete: Option<(DeleteTarget, Instant)>,
+    /// Когда в последний раз играла музыка: визуализатор ещё затухает после паузы.
+    last_playing: Instant,
+    /// Старая консоль Windows: значки рисуются простыми символами.
+    pub legacy_console: bool,
     pub should_quit: bool,
 
     next_req_id: RequestId,
@@ -178,6 +182,7 @@ impl App {
             runtime: find_js_runtime(),
         };
         app.folder_presets = suggested_music_folders();
+        app.legacy_console = crate::ui::terminal_graphics::legacy_windows_console();
         app.show_folder_picker = show_folder_picker;
         app.status_msg = startup_status.map(|message| (message, Instant::now()));
         app.roots = deduplicate_roots(roots);
@@ -268,6 +273,8 @@ impl App {
             hitboxes: HitboxRegistry::default(),
             volume_drag: None,
             pending_delete: None,
+            last_playing: Instant::now(),
+            legacy_console: false,
             should_quit: false,
             next_req_id: 1,
             #[cfg(test)]
@@ -480,6 +487,9 @@ impl App {
         }
 
         let is_playing = self.snapshot.state == TransportState::Playing;
+        if is_playing {
+            self.last_playing = Instant::now();
+        }
         self.cover
             .update(dt_secs, is_playing, self.config.cover_mode);
 
@@ -604,6 +614,48 @@ impl App {
         self.seek_to_ms(target);
     }
 
+    /// Как часто перерисовывать экран: 30 кадров только когда что-то движется,
+    /// 10 при неподвижной картинке во время игры и 2 на паузе. Ввод обрабатывается сразу.
+    pub fn frame_interval(&self) -> std::time::Duration {
+        use crate::core::types::{CoverMode, VisualizerMode};
+        let playing = matches!(
+            self.snapshot.state,
+            TransportState::Playing | TransportState::Buffering
+        );
+        // В полноэкранном каталоге YouTube большой обложки и визуализатора не видно.
+        let moving_art = !self.showing_ytm()
+            && (self.config.cover_mode != CoverMode::StaticGlow
+                || self.config.visualizer_mode != VisualizerMode::Off);
+        let settling = moving_art && self.last_playing.elapsed().as_millis() < 1_500;
+        let ms = if self.volume_drag.is_some()
+            || (!self.showing_ytm() && self.cover.is_animating())
+            || (playing && moving_art)
+            || settling
+        {
+            33
+        } else if playing {
+            100
+        } else {
+            500
+        };
+        // В старой консоли картинку может затереть перерисовка окна: освежаем её чаще.
+        let gdi = self.graphics.caps().protocol()
+            == crate::ui::terminal_graphics::GraphicsProtocol::Gdi
+            && self.config.glyph_palette == crate::core::types::GlyphPalette::Pixel;
+        let ms = if gdi { ms.min(100) } else { ms };
+        std::time::Duration::from_millis(ms)
+    }
+
+    /// Набор значков для отрисовки: в старой консоли Windows всегда простые символы,
+    /// сохранённая настройка при этом не меняется.
+    pub fn icon_set(&self) -> crate::core::types::IconSet {
+        if self.legacy_console {
+            crate::core::types::IconSet::Ascii
+        } else {
+            self.config.icon_set
+        }
+    }
+
     /// `X`: плавный переход между треками — выкл → 3 → 6 → 10 секунд.
     pub fn cycle_crossfade(&mut self) {
         self.config.crossfade_secs = match self.config.crossfade_secs {
@@ -658,6 +710,14 @@ impl App {
     pub fn cycle_glyph_palette(&mut self) {
         self.hitboxes.invalidate();
         self.config.glyph_palette = self.config.glyph_palette.next();
+        // HD недоступен: объясняем почему, вместо того чтобы молча рисовать блоками.
+        let caps = self.graphics.caps();
+        if caps.effective(self.config.glyph_palette) != self.config.glyph_palette {
+            self.set_status(format!(
+                "HD недоступен: {}. Картинки показывают Windows Terminal 1.22+, WezTerm, Kitty, foot, Konsole, iTerm2",
+                caps.description().trim_start_matches("Графика · Pixel · ")
+            ));
+        }
         self.graphics.invalidate();
         self.persist_config();
     }
@@ -1231,6 +1291,46 @@ mod tests {
             producer.try_push((sample, sample)).unwrap();
         }
         consumer
+    }
+
+    #[test]
+    fn frames_are_drawn_only_as_often_as_something_moves() {
+        use crate::core::types::{CoverMode, VisualizerMode};
+        use std::time::Duration;
+        let (mut app, _, _) = App::for_test(AppConfig::default());
+        let idle = Instant::now() - Duration::from_secs(5);
+        app.last_playing = idle;
+        assert_eq!(
+            app.frame_interval(),
+            Duration::from_millis(500),
+            "на паузе 2 кадра"
+        );
+
+        app.snapshot.state = TransportState::Playing;
+        assert_eq!(
+            app.frame_interval(),
+            Duration::from_millis(33),
+            "крутится обложка"
+        );
+
+        app.config.cover_mode = CoverMode::StaticGlow;
+        app.config.visualizer_mode = VisualizerMode::Off;
+        assert_eq!(
+            app.frame_interval(),
+            Duration::from_millis(100),
+            "неподвижная картинка: обновляются только прогресс и текст"
+        );
+
+        app.config.visualizer_mode = VisualizerMode::Bars;
+        app.snapshot.state = TransportState::Paused;
+        app.last_playing = Instant::now();
+        assert_eq!(
+            app.frame_interval(),
+            Duration::from_millis(33),
+            "после паузы визуализатор ещё затухает"
+        );
+        app.last_playing = idle;
+        assert_eq!(app.frame_interval(), Duration::from_millis(500));
     }
 
     #[test]

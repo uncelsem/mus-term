@@ -63,7 +63,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut replay = replay.into_iter();
 
-    let frame_budget = Duration::from_millis(33); // ~30 fps
     let mut last_tick = Instant::now();
 
     let res = (|| -> io::Result<()> {
@@ -87,7 +86,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             let elapsed = now.elapsed();
-            let timeout = frame_budget.saturating_sub(elapsed);
+            // Частота кадров зависит от того, движется ли что-то на экране.
+            let timeout = app.frame_interval().saturating_sub(elapsed);
             if event::poll(timeout)? {
                 let evt = event::read()?;
                 ui::input::handle_event(&mut app, evt);
