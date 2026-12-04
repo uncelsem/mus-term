@@ -1,6 +1,6 @@
 use super::App;
 use crate::core::queue::{QueueSource, ytm_track_id};
-use crate::core::stream::soundcloud::{self, ScRequest, ScResponse};
+use crate::core::stream::soundcloud::{self, ScPlaylist, ScRequest, ScResponse};
 use crate::core::types::{PlayerView, SourceTab, YtTrackItem};
 use crate::core::ytm::thumbnails::ThumbnailLoader;
 use crate::ui::text_input::TextField;
@@ -16,10 +16,28 @@ pub enum Heart {
     Saved,
 }
 
+/// Карточка сетки: плейлисты стоят первыми, за ними треки.
+#[derive(Debug, Clone, Copy)]
+pub enum ScCard<'a> {
+    Playlist(&'a ScPlaylist),
+    Track(&'a YtTrackItem),
+}
+
+/// Страница сетки, к которой возвращает «Назад».
+struct ScPage {
+    title: String,
+    playlists: Vec<ScPlaylist>,
+    tracks: Vec<YtTrackItem>,
+    selected: usize,
+    scroll: usize,
+}
+
 #[derive(Default)]
 pub struct ScState {
     pub search: TextField,
+    pub playlists: Vec<ScPlaylist>,
     pub tracks: Vec<YtTrackItem>,
+    history: Vec<ScPage>,
     pub selected: usize,
     pub scroll: usize,
     pub busy: bool,
@@ -39,6 +57,31 @@ pub struct ScState {
 }
 
 impl ScState {
+    pub fn len(&self) -> usize {
+        self.playlists.len() + self.tracks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn card(&self, index: usize) -> Option<ScCard<'_>> {
+        match index.checked_sub(self.playlists.len()) {
+            None => self.playlists.get(index).map(ScCard::Playlist),
+            Some(track) => self.tracks.get(track).map(ScCard::Track),
+        }
+    }
+
+    fn track_index(&self, index: usize) -> Option<usize> {
+        index
+            .checked_sub(self.playlists.len())
+            .filter(|track| *track < self.tracks.len())
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.history.is_empty()
+    }
+
     pub fn heart(&self, id: &str) -> Heart {
         if self.saving.contains(id) {
             Heart::Saving
@@ -62,6 +105,7 @@ impl App {
             self.load_soundcloud_popular();
             return;
         }
+        self.soundcloud.history.clear();
         self.soundcloud.request_id += 1;
         let request = ScRequest::Search {
             request_id: self.soundcloud.request_id,
@@ -73,6 +117,7 @@ impl App {
 
     pub fn load_soundcloud_popular(&mut self) {
         self.soundcloud.popular_requested = true;
+        self.soundcloud.history.clear();
         self.soundcloud.request_id += 1;
         let request = ScRequest::Popular {
             request_id: self.soundcloud.request_id,
@@ -83,9 +128,7 @@ impl App {
 
     /// Первое открытие вкладки сразу показывает популярные треки, а не пустой экран.
     pub(super) fn open_soundcloud_tab(&mut self) {
-        if !self.soundcloud.popular_requested
-            && !self.soundcloud.busy
-            && self.soundcloud.tracks.is_empty()
+        if !self.soundcloud.popular_requested && !self.soundcloud.busy && self.soundcloud.is_empty()
         {
             self.load_soundcloud_popular();
         }
@@ -112,7 +155,7 @@ impl App {
                     return;
                 }
                 let state = &mut self.soundcloud;
-                if from_youtube && result.as_ref().is_ok_and(|found| !found.is_empty()) {
+                if from_youtube && result.as_ref().is_ok_and(|found| !found.tracks.is_empty()) {
                     state.title = format!(
                         "{} · нет на SoundCloud, нашлось на YouTube Music",
                         state.title
@@ -124,7 +167,9 @@ impl App {
                 state.scroll = 0;
                 match result {
                     Ok(found) => {
+                        state.playlists = found.playlists;
                         state.tracks = found
+                            .tracks
                             .into_iter()
                             .map(|track| {
                                 if let Some(path) = track.saved {
@@ -135,6 +180,7 @@ impl App {
                             .collect();
                     }
                     Err(message) => {
+                        state.playlists.clear();
                         state.tracks.clear();
                         state.error = Some(message.clone());
                         self.set_status(message);
@@ -158,10 +204,17 @@ impl App {
         }
     }
 
+    /// Выбранная карточка: плейлист открывается, трек играет вместе с остальными треками сетки.
     pub fn soundcloud_play_selected(&mut self) {
-        if self.soundcloud.selected >= self.soundcloud.tracks.len() {
+        let state = &self.soundcloud;
+        if let Some(ScCard::Playlist(playlist)) = state.card(state.selected) {
+            let playlist = playlist.clone();
+            self.open_soundcloud_playlist(playlist);
             return;
         }
+        let Some(start) = state.track_index(state.selected) else {
+            return;
+        };
         let entries = self
             .soundcloud
             .tracks
@@ -169,11 +222,56 @@ impl App {
             .map(|item| (ytm_track_id(&item.id), QueueSource::Ytm(item.clone())))
             .collect();
         self.ytm.playback_error = None;
-        self.start_queue(entries, self.soundcloud.selected, false, None, false);
+        self.start_queue(entries, start, false, None, false);
+    }
+
+    /// Открывает плейлист в сетке; текущая страница запоминается для «Назад».
+    pub fn open_soundcloud_playlist(&mut self, playlist: ScPlaylist) {
+        let state = &mut self.soundcloud;
+        state.history.push(ScPage {
+            title: std::mem::take(&mut state.title),
+            playlists: std::mem::take(&mut state.playlists),
+            tracks: std::mem::take(&mut state.tracks),
+            selected: state.selected,
+            scroll: state.scroll,
+        });
+        state.selected = 0;
+        state.scroll = 0;
+        state.request_id += 1;
+        let request = ScRequest::Search {
+            request_id: state.request_id,
+            query: playlist.url.clone(),
+            save_root: soundcloud::save_root(&self.roots),
+        };
+        let kind = if playlist.album {
+            "Альбом"
+        } else {
+            "Плейлист"
+        };
+        let title = format!("{kind} «{}» · {}", playlist.title, playlist.author);
+        self.send_soundcloud_request(request, title);
+        self.hitboxes.invalidate();
+    }
+
+    /// Возвращает к предыдущей странице сетки; поздний ответ открытого плейлиста отбрасывается.
+    pub fn soundcloud_back(&mut self) {
+        let state = &mut self.soundcloud;
+        let Some(page) = state.history.pop() else {
+            return;
+        };
+        state.request_id += 1;
+        state.busy = false;
+        state.error = None;
+        state.title = page.title;
+        state.playlists = page.playlists;
+        state.tracks = page.tracks;
+        state.selected = page.selected;
+        state.scroll = page.scroll;
+        self.hitboxes.invalidate();
     }
 
     pub fn soundcloud_move(&mut self, delta: isize) {
-        let len = self.soundcloud.tracks.len();
+        let len = self.soundcloud.len();
         self.soundcloud.selected = if len == 0 {
             0
         } else {
@@ -227,9 +325,16 @@ impl App {
     }
 
     pub fn heart_soundcloud_row(&mut self, index: usize) {
-        if let Some(item) = self.soundcloud.tracks.get(index).cloned() {
+        let state = &self.soundcloud;
+        if let Some(item) = state
+            .track_index(index)
+            .and_then(|track| state.tracks.get(track))
+            .cloned()
+        {
             self.soundcloud.selected = index;
             self.save_soundcloud_track(item);
+        } else if state.card(index).is_some() {
+            self.set_status("Сердечко ставится на треки: открой плейлист и сохрани нужные");
         }
     }
 
@@ -243,7 +348,7 @@ impl App {
     pub fn heart_soundcloud(&mut self) {
         if self.active_tab == SourceTab::SoundCloud
             && self.view_mode == PlayerView::Split
-            && !self.soundcloud.tracks.is_empty()
+            && !self.soundcloud.is_empty()
         {
             self.heart_soundcloud_row(self.soundcloud.selected);
         } else {
@@ -257,8 +362,9 @@ mod tests {
     use super::*;
     use crate::config::AppConfig;
     use crate::core::library::tests::TestLibrary;
-    use crate::core::stream::soundcloud::{SAVE_FOLDER, ScTrack, tests::track};
+    use crate::core::stream::soundcloud::{SAVE_FOLDER, ScFound, ScTrack, tests::track};
     use crate::core::types::{AudioCommand, TrackSource};
+    use crate::ui::sc_view::tracks_label;
     use crossbeam_channel::{Receiver, bounded};
 
     fn worker(app: &mut App) -> Receiver<ScRequest> {
@@ -295,22 +401,25 @@ mod tests {
         let saved = PathBuf::from("/music/SoundCloud/Artist - Two.mp3");
         app.handle_soundcloud(ScResponse::Search {
             request_id: request_id - 1,
-            result: Ok(vec![]),
+            result: Ok(ScFound::default()),
             from_youtube: false,
         });
         assert!(app.soundcloud.busy, "устаревший ответ игнорируется");
         app.handle_soundcloud(ScResponse::Search {
             request_id,
-            result: Ok(vec![
-                ScTrack {
-                    item: track("1", "One"),
-                    saved: None,
-                },
-                ScTrack {
-                    item: track("2", "Two"),
-                    saved: Some(saved),
-                },
-            ]),
+            result: Ok(ScFound {
+                playlists: Vec::new(),
+                tracks: vec![
+                    ScTrack {
+                        item: track("1", "One"),
+                        saved: None,
+                    },
+                    ScTrack {
+                        item: track("2", "Two"),
+                        saved: Some(saved),
+                    },
+                ],
+            }),
             from_youtube: false,
         });
         assert_eq!(app.soundcloud.heart("sc:1"), Heart::Empty);
@@ -396,6 +505,158 @@ mod tests {
                 .as_deref()
                 .unwrap()
                 .contains("зашифрованном")
+        );
+    }
+
+    fn playlist(id: &str, title: &str) -> ScPlaylist {
+        ScPlaylist {
+            url: format!("https://soundcloud.com/u/sets/{id}"),
+            title: title.into(),
+            author: "Owner".into(),
+            track_count: 3,
+            thumbnail: None,
+            album: false,
+        }
+    }
+
+    #[test]
+    fn playlists_open_in_the_grid_and_back_restores_the_results() {
+        use crate::ui::hitboxes::HitAction;
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, _, _) = App::for_test(AppConfig::default());
+        let requests = worker(&mut app);
+        let (resolve_tx, resolves) = bounded(8);
+        app.resolve_tx = resolve_tx;
+        app.switch_tab(SourceTab::SoundCloud);
+        let _ = requests.try_recv();
+        app.soundcloud.busy = false;
+        app.soundcloud.title = "phonk".into();
+        app.soundcloud.playlists = vec![playlist("1", "Gym Phonk")];
+        app.soundcloud.tracks = vec![track("1", "One"), track("2", "Two")];
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+        let mut draw = |app: &mut App| {
+            terminal.draw(|f| crate::ui::draw(f, app)).unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        let screen = draw(&mut app);
+        assert!(screen.contains("▤ Gym Phonk"));
+        assert!(screen.contains("3 трека · Owner"));
+        assert_eq!(app.soundcloud.len(), 3);
+        assert!(
+            app.hitboxes.target(&HitAction::ScHeart(0)).is_none(),
+            "у плейлиста нет сердечка"
+        );
+        assert!(app.hitboxes.target(&HitAction::ScHeart(1)).is_some());
+
+        // Трек играет вместе с остальными треками, плейлисты в очередь не попадают.
+        app.soundcloud.selected = 2;
+        app.play_current_tab_selection();
+        assert_eq!(resolves.try_recv().unwrap().item.id, "sc:2");
+        assert_eq!(app.queue.track_ids().len(), 2);
+
+        app.heart_soundcloud_row(0);
+        assert!(requests.try_recv().is_err());
+        assert!(
+            app.status_msg
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("открой плейлист")
+        );
+
+        app.soundcloud.selected = 0;
+        app.play_current_tab_selection();
+        let Ok(ScRequest::Search {
+            request_id, query, ..
+        }) = requests.try_recv()
+        else {
+            panic!("плейлист открывается запросом по ссылке")
+        };
+        assert_eq!(query, "https://soundcloud.com/u/sets/1");
+        assert!(app.soundcloud.can_go_back() && app.soundcloud.is_empty());
+        assert!(app.soundcloud.title.contains("Gym Phonk"));
+        let screen = draw(&mut app);
+        assert!(screen.contains("← Назад") && screen.contains("загружаю треки плейлиста"));
+
+        app.handle_soundcloud(ScResponse::Search {
+            request_id,
+            result: Ok(ScFound {
+                playlists: Vec::new(),
+                tracks: vec![ScTrack {
+                    item: track("7", "Seven"),
+                    saved: None,
+                }],
+            }),
+            from_youtube: false,
+        });
+        assert_eq!(app.soundcloud.tracks[0].id, "sc:7");
+        draw(&mut app);
+        let back = app.hitboxes.target(&HitAction::ScBack).unwrap().rect;
+        crate::ui::input::handle_event(
+            &mut app,
+            crossterm::event::Event::Mouse(crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: back.x,
+                row: back.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            }),
+        );
+        assert_eq!(app.soundcloud.title, "phonk");
+        assert_eq!(app.soundcloud.playlists.len(), 1);
+        assert_eq!(
+            app.soundcloud.selected, 0,
+            "выделение возвращается на плейлист"
+        );
+        assert!(!app.soundcloud.can_go_back());
+
+        // Ответ плейлиста, пришедший после «Назад», не затирает результаты.
+        app.soundcloud.selected = 0;
+        app.soundcloud_play_selected();
+        let Ok(ScRequest::Search { request_id, .. }) = requests.try_recv() else {
+            panic!("expected playlist request")
+        };
+        crate::ui::input::handle_event(
+            &mut app,
+            crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Backspace,
+                crossterm::event::KeyModifiers::NONE,
+            )),
+        );
+        app.handle_soundcloud(ScResponse::Search {
+            request_id,
+            result: Ok(ScFound::default()),
+            from_youtube: false,
+        });
+        assert_eq!(app.soundcloud.len(), 3);
+    }
+
+    #[test]
+    fn track_counts_are_declined_in_russian() {
+        let labels: Vec<_> = [1, 3, 5, 11, 12, 21, 22, 25, 101, 111]
+            .into_iter()
+            .map(tracks_label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "1 трек",
+                "3 трека",
+                "5 треков",
+                "11 треков",
+                "12 треков",
+                "21 трек",
+                "22 трека",
+                "25 треков",
+                "101 трек",
+                "111 треков"
+            ]
         );
     }
 

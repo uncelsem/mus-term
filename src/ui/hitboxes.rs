@@ -46,6 +46,7 @@ pub enum HitAction {
     Sort,
     ScHeart(usize),
     ScCard(usize),
+    ScBack,
     ScCurrentHeart,
     TrackList,
     SettingsViewport,

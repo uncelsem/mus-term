@@ -215,7 +215,8 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 match app.active_tab {
                     SourceTab::Local => app.go_up_local(),
                     SourceTab::YouTube => app.ytm_back(),
-                    SourceTab::Radio | SourceTab::SoundCloud => {}
+                    SourceTab::SoundCloud => app.soundcloud_back(),
+                    SourceTab::Radio => {}
                 }
             }
         }
@@ -437,6 +438,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             }
             HitAction::Sort => app.cycle_sort(false),
             HitAction::ScHeart(index) => app.heart_soundcloud_row(index),
+            HitAction::ScBack => app.soundcloud_back(),
             HitAction::ScCard(index) => {
                 app.soundcloud.selected = index;
                 app.soundcloud_play_selected();

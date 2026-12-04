@@ -3,6 +3,7 @@
 use super::list_pane::heart_glyph;
 use super::ytm_view::{centered, clip};
 use crate::app::App;
+use crate::app::soundcloud::ScCard;
 use crate::core::art::AsciiFrame;
 use crate::core::types::{CoverMode, format_time_ms};
 use crate::core::ytm::thumbnails::{LARGE_SIDE, SMALL_SIDE};
@@ -55,7 +56,7 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
     let playing = app.current_soundcloud_track().map(|item| item.id.clone());
     let state = &mut app.soundcloud;
     state.columns = columns;
-    let count = state.tracks.len();
+    let count = state.len();
     let selected_row = state.selected / columns;
     let total_rows = count.div_ceil(columns);
     state.scroll = state
@@ -65,9 +66,11 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
     let start = state.scroll * columns;
     let end = (start + rows * columns).min(count);
     let thumbnail = |index: usize| {
-        grid.show_art
-            .then(|| state.tracks.get(index)?.thumbnail.clone())
-            .flatten()
+        let thumbnail = match state.card(index)? {
+            ScCard::Playlist(playlist) => playlist.thumbnail.clone(),
+            ScCard::Track(item) => item.thumbnail.clone(),
+        };
+        grid.show_art.then_some(thumbnail).flatten()
     };
     let urls: Vec<String> = (start..end).filter_map(thumbnail).collect();
     let nearby: Vec<String> = (end..(end + columns).min(count))
@@ -80,8 +83,10 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
     let mut covers = covers.into_iter();
 
     for (offset, index) in (start..end).enumerate() {
-        let item = app.soundcloud.tracks[index].clone();
-        let art = if grid.show_art && item.thumbnail.is_some() {
+        let Some(card) = CardText::new(&app.soundcloud, index) else {
+            continue;
+        };
+        let art = if grid.show_art && card.has_thumbnail {
             covers.next().flatten()
         } else {
             None
@@ -114,11 +119,21 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
                 })
             });
         if !ready && !cover.is_empty() {
-            draw_placeholder(frame, cover, art.as_deref().map(|art| &art.half_blocks));
+            let glyph = if card.track_id.is_some() {
+                "♪"
+            } else {
+                "▤"
+            };
+            draw_placeholder(
+                frame,
+                cover,
+                art.as_deref().map(|art| &art.half_blocks),
+                glyph,
+            );
         }
 
         let selected = index == app.soundcloud.selected && !app.search_focused;
-        let is_playing = playing.as_deref() == Some(item.id.as_str());
+        let is_playing = card.track_id.is_some() && playing == card.track_id;
         let title_style = if selected {
             Style::new()
                 .fg(ACCENT)
@@ -128,43 +143,94 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
         } else {
             Style::new().fg(theme::TEXT)
         };
-        let (heart, heart_style) = heart_glyph(app.soundcloud.heart(&item.id));
-        let marker = if is_playing { "▶ " } else { "" };
-        let title = format!("{marker}{}", item.title);
-        let title_width = rect.width.saturating_sub(2);
-        let subtitle = match item.duration_ms {
-            Some(ms) => format!("{} · {}", item.artist, format_time_ms(ms)),
-            None => item.artist.clone(),
+        let (badge, badge_style) = match &card.track_id {
+            Some(id) => heart_glyph(app.soundcloud.heart(id)),
+            None => ("▤", Style::new().fg(ACCENT)),
         };
+        let marker = if is_playing { "▶ " } else { "" };
+        let title = format!("{marker}{}", card.title);
+        let title_width = rect.width.saturating_sub(2);
         let meta_y = cover.bottom();
         if meta_y < area.bottom() {
-            let mut line = vec![Span::styled(heart, heart_style), Span::raw(" ")];
+            let mut line = vec![Span::styled(badge, badge_style), Span::raw(" ")];
             line.extend(clip(&title, title_width, title_style).spans);
             frame.render_widget(
                 Paragraph::new(Line::from(line)),
                 Rect::new(rect.x, meta_y, rect.width, 1),
             );
-            app.hitboxes.add(
-                Rect::new(rect.x, meta_y, 2.min(rect.width), 1),
-                HitAction::ScHeart(index),
-            );
+            if card.track_id.is_some() {
+                app.hitboxes.add(
+                    Rect::new(rect.x, meta_y, 2.min(rect.width), 1),
+                    HitAction::ScHeart(index),
+                );
+            }
         }
         if meta_y + 1 < area.bottom() {
             frame.render_widget(
-                Paragraph::new(clip(&subtitle, rect.width, Style::new().fg(DIM))),
+                Paragraph::new(clip(&card.subtitle, rect.width, Style::new().fg(DIM))),
                 Rect::new(rect.x, meta_y + 1, rect.width, 1),
             );
         }
     }
 }
 
-fn draw_placeholder(frame: &mut Frame, cover: Rect, art: Option<&AsciiFrame>) {
+/// Текст карточки: у трека есть сердечко, у плейлиста — значок ▤ и число треков.
+struct CardText {
+    title: String,
+    subtitle: String,
+    track_id: Option<String>,
+    has_thumbnail: bool,
+}
+
+impl CardText {
+    fn new(state: &crate::app::soundcloud::ScState, index: usize) -> Option<Self> {
+        Some(match state.card(index)? {
+            ScCard::Playlist(playlist) => Self {
+                title: playlist.title.clone(),
+                // Карточка узкая: значок ▤ уже говорит, что это плейлист.
+                subtitle: format!(
+                    "{}{} · {}",
+                    if playlist.album {
+                        "Альбом · "
+                    } else {
+                        ""
+                    },
+                    tracks_label(playlist.track_count),
+                    playlist.author
+                ),
+                track_id: None,
+                has_thumbnail: playlist.thumbnail.is_some(),
+            },
+            ScCard::Track(item) => Self {
+                title: item.title.clone(),
+                subtitle: match item.duration_ms {
+                    Some(ms) => format!("{} · {}", item.artist, format_time_ms(ms)),
+                    None => item.artist.clone(),
+                },
+                track_id: Some(item.id.clone()),
+                has_thumbnail: item.thumbnail.is_some(),
+            },
+        })
+    }
+}
+
+/// «1 трек», «3 трека», «12 треков».
+pub fn tracks_label(count: u32) -> String {
+    let word = match (count % 10, count % 100) {
+        (1, n) if n != 11 => "трек",
+        (2..=4, n) if !(12..=14).contains(&n) => "трека",
+        _ => "треков",
+    };
+    format!("{count} {word}")
+}
+
+fn draw_placeholder(frame: &mut Frame, cover: Rect, art: Option<&AsciiFrame>, glyph: &str) {
     if let Some(art) = art {
         frame.render_widget(AsciiFrameWidget { frame: art }, cover);
         return;
     }
     let mut rows = vec![Line::default(); usize::from(cover.height)];
-    rows[usize::from(cover.height / 2)] = Line::from("♪");
+    rows[usize::from(cover.height / 2)] = Line::from(glyph.to_owned());
     frame.render_widget(
         Paragraph::new(rows)
             .centered()
