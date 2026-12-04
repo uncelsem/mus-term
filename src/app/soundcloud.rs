@@ -7,6 +7,8 @@ use crate::ui::text_input::TextField;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+pub const POPULAR_TITLE: &str = "Популярное на SoundCloud";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Heart {
     Empty,
@@ -22,6 +24,9 @@ pub struct ScState {
     pub scroll: usize,
     pub busy: bool,
     pub searched: bool,
+    /// Заголовок над сеткой: «Популярное на SoundCloud» или текст запроса.
+    pub title: String,
+    popular_requested: bool,
     /// Колонок в сетке при последней отрисовке: стрелки ↑/↓ двигают на ряд.
     pub columns: usize,
     pub thumbnails: ThumbnailLoader,
@@ -44,20 +49,47 @@ impl ScState {
 }
 
 impl App {
+    /// Пустой поиск возвращает популярное, иначе ищет запрос или открывает ссылку.
     pub fn submit_soundcloud_search(&mut self) {
         let query = self.soundcloud.search.as_str().trim().to_owned();
         if query.is_empty() {
+            self.load_soundcloud_popular();
             return;
         }
         self.soundcloud.request_id += 1;
         let request = ScRequest::Search {
             request_id: self.soundcloud.request_id,
-            query,
+            query: query.clone(),
             save_folder: soundcloud::save_folder(&self.roots),
         };
+        self.send_soundcloud_request(request, query);
+    }
+
+    pub fn load_soundcloud_popular(&mut self) {
+        self.soundcloud.popular_requested = true;
+        self.soundcloud.request_id += 1;
+        let request = ScRequest::Popular {
+            request_id: self.soundcloud.request_id,
+            save_folder: soundcloud::save_folder(&self.roots),
+        };
+        self.send_soundcloud_request(request, POPULAR_TITLE.into());
+    }
+
+    /// Первое открытие вкладки сразу показывает популярные треки, а не пустой экран.
+    pub(super) fn open_soundcloud_tab(&mut self) {
+        if !self.soundcloud.popular_requested
+            && !self.soundcloud.busy
+            && self.soundcloud.tracks.is_empty()
+        {
+            self.load_soundcloud_popular();
+        }
+    }
+
+    fn send_soundcloud_request(&mut self, request: ScRequest, title: String) {
         if self.sc_tx.try_send(request).is_ok() {
             self.soundcloud.busy = true;
             self.soundcloud.error = None;
+            self.soundcloud.title = title;
         } else {
             self.set_status("Поиск SoundCloud занят. Повтори через секунду");
         }
@@ -223,12 +255,23 @@ mod tests {
         let (resolve_tx, resolves) = bounded(8);
         app.resolve_tx = resolve_tx;
         app.switch_tab(SourceTab::SoundCloud);
+        let Ok(ScRequest::Popular { .. }) = requests.try_recv() else {
+            panic!("пустая вкладка сразу загружает популярное")
+        };
+        assert_eq!(app.soundcloud.title, POPULAR_TITLE);
+        app.switch_tab(SourceTab::Local);
+        app.switch_tab(SourceTab::SoundCloud);
+        assert!(
+            requests.try_recv().is_err(),
+            "популярное запрашивается один раз"
+        );
         app.soundcloud.search.set("lofi");
         app.submit_search();
         let ScRequest::Search { request_id, .. } = requests.try_recv().unwrap() else {
             panic!("expected search")
         };
         assert!(app.soundcloud.busy);
+        assert_eq!(app.soundcloud.title, "lofi");
 
         let saved = PathBuf::from("/music/SoundCloud/Artist - Two.mp3");
         app.handle_soundcloud(ScResponse::Search {
@@ -347,6 +390,8 @@ mod tests {
             Event::Key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE)),
         );
         assert_eq!(app.active_tab, SourceTab::SoundCloud);
+        assert!(matches!(requests.try_recv(), Ok(ScRequest::Popular { .. })));
+        app.soundcloud.busy = false;
         app.soundcloud.tracks = vec![track("1", "One"), track("2", "Two")];
         app.soundcloud
             .saved
@@ -373,6 +418,7 @@ mod tests {
             }
         }
         assert!(screen.contains("4 soundcloud"));
+        assert!(screen.contains(POPULAR_TITLE));
         assert!(screen.contains("♥ One") && screen.contains("♡ ▶ Two"));
         assert!(screen.contains("Artist · 0:01"));
         assert!(app.hitboxes.target(&HitAction::ScCard(0)).is_some());

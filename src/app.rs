@@ -753,6 +753,9 @@ impl App {
             }
             self.start_ytm_browser();
         }
+        if tab == SourceTab::SoundCloud {
+            self.open_soundcloud_tab();
+        }
         if tab == SourceTab::Radio && !self.radio_loaded_once && !self.radio_busy {
             self.radio_busy = true;
             let _ = self.stream_req_tx.try_send(StreamRequest::RadioSearch {

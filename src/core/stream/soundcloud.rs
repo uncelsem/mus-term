@@ -72,6 +72,11 @@ pub fn search(query: &str) -> Result<Vec<YtTrackItem>, String> {
     API.search(query)
 }
 
+/// Популярные треки для пустой вкладки.
+pub fn popular() -> Result<Vec<YtTrackItem>, String> {
+    API.popular()
+}
+
 pub fn cache_dir() -> PathBuf {
     app_data_dir().join("cache").join("soundcloud")
 }
@@ -324,6 +329,10 @@ pub enum ScRequest {
         query: String,
         save_folder: PathBuf,
     },
+    Popular {
+        request_id: u64,
+        save_folder: PathBuf,
+    },
     Save {
         item: YtTrackItem,
         save_folder: PathBuf,
@@ -352,7 +361,7 @@ pub enum ScResponse {
 pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
     let (request_tx, request_rx) = bounded::<ScRequest>(32);
     let (response_tx, response_rx) = bounded::<ScResponse>(32);
-    let (search_tx, search_rx) = bounded::<(u64, String, PathBuf)>(8);
+    let (search_tx, search_rx) = bounded::<(u64, Option<String>, PathBuf)>(8);
     let (save_tx, save_rx) = bounded::<(YtTrackItem, PathBuf)>(32);
 
     let responses = response_tx.clone();
@@ -364,7 +373,11 @@ pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
                     request = newer;
                 }
                 let (request_id, query, folder) = request;
-                let result = search(&query).map(|items| {
+                let found = match &query {
+                    Some(query) => search(query),
+                    None => popular(),
+                };
+                let result = found.map(|items| {
                     items
                         .into_iter()
                         .map(|item| ScTrack {
@@ -403,7 +416,13 @@ pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
                         request_id,
                         query,
                         save_folder,
-                    } => search_tx.send((request_id, query, save_folder)).is_ok(),
+                    } => search_tx
+                        .send((request_id, Some(query), save_folder))
+                        .is_ok(),
+                    ScRequest::Popular {
+                        request_id,
+                        save_folder,
+                    } => search_tx.send((request_id, None, save_folder)).is_ok(),
                     ScRequest::Save { item, save_folder } => {
                         save_tx.send((item, save_folder)).is_ok()
                     }

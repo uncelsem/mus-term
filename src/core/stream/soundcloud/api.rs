@@ -157,6 +157,35 @@ impl Api {
         Ok(collection(&page))
     }
 
+    /// Популярное: чарт «Top 50», затем «Trending», затем поиск хитов как запасной вариант.
+    pub(super) fn popular(&self) -> Result<Vec<YtTrackItem>, String> {
+        let limit = SEARCH_LIMIT.to_string();
+        let mut error = None;
+        for kind in ["top", "trending"] {
+            match self.json(
+                &format!("{}/charts", self.api),
+                &[
+                    ("kind", kind),
+                    ("genre", "soundcloud:genres:all-music"),
+                    ("limit", &limit),
+                ],
+            ) {
+                Ok(page) => {
+                    let tracks = collection(&page);
+                    if !tracks.is_empty() {
+                        return Ok(tracks);
+                    }
+                }
+                Err(message) => error = Some(message),
+            }
+        }
+        match self.search("top hits") {
+            Ok(tracks) if !tracks.is_empty() => Ok(tracks),
+            Ok(_) => Err(error.unwrap_or_else(|| "SoundCloud не вернул популярные треки".into())),
+            Err(message) => Err(message),
+        }
+    }
+
     /// Ссылка на трек, плейлист или профиль превращается в список треков.
     fn resolve_url(&self, link: &str) -> Result<Vec<YtTrackItem>, String> {
         let resource = self.json(&format!("{}/resolve", self.api), &[("url", link.trim())])?;
@@ -332,7 +361,8 @@ fn collection(page: &Value) -> Vec<YtTrackItem> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(parse_track)
+        // В чартах трек вложен в запись вместе с её местом: {"track": {...}, "score": ...}.
+        .filter_map(|entry| parse_track(entry.get("track").unwrap_or(entry)))
         .collect()
 }
 
@@ -556,6 +586,44 @@ mod tests {
             scrapes,
             "ключ переиспользуется"
         );
+    }
+
+    #[test]
+    fn popular_uses_the_top_chart_and_falls_back_to_trending_and_search() {
+        let track = |id: u64, title: &str| {
+            json!({"id": id, "kind": "track", "title": title,
+                   "permalink_url": format!("https://soundcloud.com/a/{id}"), "user": {"username": "A"}})
+        };
+        let chart = |kind: &'static str| {
+            let track = track;
+            Server::start(move |request| {
+                let path = path(request);
+                if path.starts_with("/charts?") {
+                    assert!(path.contains("genre=soundcloud%3Agenres%3Aall-music"));
+                    if path.contains("kind=top") && kind == "top" {
+                        return json_response(
+                            json!({"collection": [{"score": 9, "track": track(1, "Hit")}]}),
+                        );
+                    }
+                    if path.contains("kind=trending") && kind == "trending" {
+                        return json_response(
+                            json!({"collection": [{"track": track(2, "Rising")}]}),
+                        );
+                    }
+                    return response("404 Not Found", "", b"");
+                }
+                assert!(path.starts_with("/search/tracks?"));
+                json_response(json!({"collection": [track(3, "Searched")]}))
+            })
+        };
+        for (kind, expected) in [("top", "Hit"), ("trending", "Rising"), ("none", "Searched")] {
+            let server = chart(kind);
+            let base = origin(&server);
+            let api = Api::new(&base, &base, None);
+            *api.client_id.lock().unwrap() = Some(CLIENT_ID.into());
+            let tracks = api.popular().unwrap();
+            assert_eq!(tracks[0].title, expected);
+        }
     }
 
     #[test]
