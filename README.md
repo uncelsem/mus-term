@@ -103,7 +103,7 @@ Linux-установщик кладёт плеер в `~/.local/bin/music`, пр
 
 ### `3` Интернет-радио
 
-- 21 подобранная станция (Radio Paradise FLAC, SomaFM, Nightride FM, Radio Record и другие) и поиск по radio-browser.info.
+- 30 подобранных станций (Radio Paradise FLAC, SomaFM, Nightride FM, Radio Record, украинские Хіт FM, Kiss FM, Radio ROKS, Українське радіо и другие) и поиск по radio-browser.info.
 - Название играющей песни из ICY-метаданных, избранные станции `B`.
 
 ## Внешний вид
