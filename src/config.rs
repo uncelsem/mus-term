@@ -369,6 +369,15 @@ pub fn suggested_music_folders() -> Vec<(String, PathBuf)> {
                 }
             }
         }
+        // Android (Termux и APK): общая папка «Музыка» и загрузки телефона.
+        if cfg!(target_os = "android") {
+            for dir in ["/storage/emulated/0/Music", "/storage/emulated/0/Download"] {
+                let music = PathBuf::from(dir);
+                if music.is_dir() && !out.iter().any(|(_, p)| p == &music) {
+                    out.push((format!("Телефон ({})", music.display()), music));
+                }
+            }
+        }
     }
     out
 }

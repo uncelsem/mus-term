@@ -1,0 +1,21 @@
+// Терминальный движок Termux (Apache 2.0, см. TERMUX-LICENSE.md).
+plugins { id 'com.android.library' }
+
+android {
+    namespace 'com.termux.terminal'
+    compileSdk 34
+    defaultConfig {
+        minSdk 26
+        externalNativeBuild {
+            ndkBuild { cFlags "-std=c11", "-Wall", "-Os", "-fno-stack-protector" }
+        }
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    externalNativeBuild {
+        ndkBuild { path "src/main/jni/Android.mk" }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

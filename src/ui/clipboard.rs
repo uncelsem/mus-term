@@ -46,6 +46,9 @@ fn platform() -> Option<String> {
     use std::process::{Command, Stdio};
     let tools: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
         &[("pbpaste", &[])]
+    } else if cfg!(target_os = "android") {
+        // Termux: нужен пакет termux-api (`pkg install termux-api`).
+        &[("termux-clipboard-get", &[])]
     } else {
         &[
             ("wl-paste", &["--no-newline"]),
