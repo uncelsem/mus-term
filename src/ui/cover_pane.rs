@@ -6,6 +6,7 @@ use crate::ui::art_widget::{AsciiFrameWidget, FullscreenTowersWidget, lerp_rgb};
 use crate::ui::hitboxes::HitAction;
 use crate::ui::icons::{cells, fit_cells};
 use crate::ui::terminal_graphics::{PlacementRequest, RasterSource, Surface};
+use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -316,8 +317,8 @@ fn draw_buttons(frame: &mut Frame, app: &mut App, area: Rect, buttons: &[(String
     }
 
     let mut x = area.x + area.width.saturating_sub(total + separators_total) / 2;
-    let style = Style::default().fg(Color::Rgb(135, 145, 163));
-    let sep_style = Style::default().fg(Color::Rgb(80, 90, 108));
+    let style = Style::default().fg(theme::MUTED);
+    let sep_style = Style::default().fg(theme::DIM);
     for (index, ((label, action), width)) in buttons.iter().zip(widths).enumerate() {
         let rect = Rect::new(x, area.y, width, 1).intersection(area);
         if !rect.is_empty() {

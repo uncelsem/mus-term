@@ -1,10 +1,10 @@
-# Based on Namilsk's contribution in music-cli pull request #1.
-pkgname=music-cli
+# Based on Namilsk's Arch packaging contribution.
+pkgname=mus-term
 pkgver=0.4.0
 pkgrel=1
 pkgdesc='Hi-Res terminal audio player with visualizations, lyrics, and streaming'
 arch=('x86_64')
-url='https://github.com/uncelsem/musice-cli'
+url='https://github.com/uncelsem/mus-term'
 license=('MIT')
 depends=('alsa-lib' 'gcc-libs' 'glibc')
 makedepends=('cargo' 'pkgconf')
@@ -16,23 +16,23 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
-  cd "$srcdir/musice-cli-$pkgver"
+  cd "$srcdir/mus-term-$pkgver"
   cargo fetch --locked --target host-tuple
 }
 
 build() {
-  cd "$srcdir/musice-cli-$pkgver"
+  cd "$srcdir/mus-term-$pkgver"
   cargo build --release --frozen
 }
 
 check() {
-  cd "$srcdir/musice-cli-$pkgver"
+  cd "$srcdir/mus-term-$pkgver"
   cargo test --release --frozen
 }
 
 package() {
-  cd "$srcdir/musice-cli-$pkgver"
-  install -Dm755 target/release/term-player "$pkgdir/usr/bin/music"
+  cd "$srcdir/mus-term-$pkgver"
+  install -Dm755 target/release/mus-term "$pkgdir/usr/bin/music"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

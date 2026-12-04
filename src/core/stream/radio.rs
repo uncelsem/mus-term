@@ -244,7 +244,7 @@ pub fn search_radio_stations(query: &str) -> Result<Vec<RadioStation>, String> {
 
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
-        .user_agent("term-player/0.1 (https://github.com/local/term-player)")
+        .user_agent("mus-term/0.4 (https://github.com/uncelsem/mus-term)")
         .build()
         .new_agent();
 

@@ -27,7 +27,7 @@ impl LiveIcySource {
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_recv_response(Some(Duration::from_secs(12)))
             .timeout_per_call(None)
-            .user_agent("term-player/0.1")
+            .user_agent("mus-term/0.4")
             .build()
             .new_agent();
 

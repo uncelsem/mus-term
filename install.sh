@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
-# music-cli installer for Linux (Arch, Debian/Ubuntu, Fedora and others)
-# Usage: curl -fsSL https://raw.githubusercontent.com/uncelsem/musice-cli/main/install.sh | sh
+# mus-term installer for Linux (Arch, Debian/Ubuntu, Fedora and others)
+# Usage: curl -fsSL https://raw.githubusercontent.com/uncelsem/mus-term/main/install.sh | sh
 
 set -eu
 
 OWNER="uncelsem"
-REPO="musice-cli"
+REPO="mus-term"
 BIN_DIR="${HOME}/.local/bin"
 BIN_PATH="${BIN_DIR}/music"
 
@@ -63,7 +63,7 @@ install_alsa() {
     fi
 }
 
-echo "Installing music-cli (${ARCH})..."
+echo "Installing mus-term (${ARCH})..."
 if ! has_alsa; then
     install_alsa || {
         echo "Warning: could not install the ALSA library (libasound.so.2)." >&2
@@ -88,7 +88,7 @@ mv -f "$TMP_FILE" "$BIN_PATH"
 trap - EXIT
 
 echo ""
-echo "Done! music-cli installed to: ${BIN_PATH}"
+echo "Done! mus-term installed to: ${BIN_PATH}"
 
 case ":${PATH}:" in
     *":${BIN_DIR}:"*)
@@ -98,7 +98,7 @@ case ":${PATH}:" in
         LINE='export PATH="$HOME/.local/bin:$PATH"'
         for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
             if [ -f "$rc" ] && ! grep -qs '.local/bin' "$rc"; then
-                printf '\n# Added by music-cli installer\n%s\n' "$LINE" >> "$rc"
+                printf '\n# Added by mus-term installer\n%s\n' "$LINE" >> "$rc"
                 echo "Added ~/.local/bin to PATH in $rc"
             fi
         done

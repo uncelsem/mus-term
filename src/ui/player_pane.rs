@@ -3,6 +3,7 @@ use crate::core::queue::ytm_track_id;
 use crate::core::types::{RepeatMode, TransportState, format_time_ms};
 use crate::ui::hitboxes::HitAction;
 use crate::ui::icons::{ControlIcons, cells};
+use crate::ui::theme;
 use crate::ui::{cover_pane, list_pane};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -57,7 +58,7 @@ fn draw_track_info(frame: &mut Frame, app: &mut App, artist_area: Rect, title_ar
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             artist,
-            Style::default().fg(Color::Rgb(135, 145, 165)),
+            Style::default().fg(theme::MUTED),
         )))
         .alignment(Alignment::Center),
         artist_area,
@@ -66,15 +67,12 @@ fn draw_track_info(frame: &mut Frame, app: &mut App, artist_area: Rect, title_ar
     let mut spans = vec![Span::styled(
         title,
         Style::default()
-            .fg(Color::White)
+            .fg(theme::TEXT)
             .add_modifier(Modifier::BOLD),
     )];
     if !badge.is_empty() {
         spans.push(Span::raw("  "));
-        spans.push(Span::styled(
-            badge,
-            Style::default().fg(Color::Rgb(110, 130, 155)),
-        ));
+        spans.push(Span::styled(badge, Style::default().fg(theme::MUTED)));
     }
     let Some((glyph, heart_style)) = heart else {
         frame.render_widget(
@@ -135,9 +133,9 @@ fn draw_controls(frame: &mut Frame, app: &mut App, btn_area: Rect, aux_area: Rec
     app.hitboxes.add(btns[7], HitAction::Next);
     app.hitboxes.add(btns[9], HitAction::Forward10);
 
-    let normal = Style::default().fg(Color::Rgb(185, 195, 210));
+    let normal = Style::default().fg(theme::TEXT);
     let primary = Style::default()
-        .fg(Color::White)
+        .fg(theme::TEXT)
         .add_modifier(Modifier::BOLD);
 
     frame.render_widget(
@@ -206,7 +204,7 @@ pub fn draw_aux_controls(frame: &mut Frame, app: &mut App, aux_area: Rect, icons
     app.hitboxes.add(aux[3], HitAction::Repeat);
     app.hitboxes.add(aux[5], HitAction::Volume);
 
-    let dim = Style::default().fg(Color::Rgb(85, 92, 108));
+    let dim = Style::default().fg(theme::DIM);
     let active = Style::default()
         .fg(Color::Cyan)
         .add_modifier(Modifier::BOLD);
@@ -232,7 +230,7 @@ pub fn draw_aux_controls(frame: &mut Frame, app: &mut App, aux_area: Rect, icons
     );
     frame.render_widget(
         Paragraph::new(icons.volume(vol_pct))
-            .style(Style::default().fg(Color::Rgb(150, 160, 178)))
+            .style(Style::default().fg(theme::MUTED))
             .alignment(Alignment::Center),
         aux[5],
     );
@@ -257,7 +255,7 @@ fn draw_progress(frame: &mut Frame, app: &mut App, area: Rect) {
 
     app.hitboxes.add(chunks[1], HitAction::Progress);
 
-    let time_style = Style::default().fg(Color::Rgb(125, 135, 152));
+    let time_style = Style::default().fg(theme::MUTED);
     frame.render_widget(Paragraph::new(left_txt).style(time_style), chunks[0]);
     frame.render_widget(Paragraph::new(right_txt).style(time_style), chunks[2]);
 
@@ -275,14 +273,14 @@ fn draw_progress(frame: &mut Frame, app: &mut App, area: Rect) {
     let rest = "─".repeat(bar_w.saturating_sub(knob + 1));
 
     let line = Line::from(vec![
-        Span::styled(filled, Style::default().fg(Color::White)),
+        Span::styled(filled, Style::default().fg(theme::TEXT)),
         Span::styled(
             "●",
             Style::default()
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(rest, Style::default().fg(Color::Rgb(55, 62, 76))),
+        Span::styled(rest, Style::default().fg(theme::LINE)),
     ]);
     frame.render_widget(Paragraph::new(line), chunks[1]);
 }

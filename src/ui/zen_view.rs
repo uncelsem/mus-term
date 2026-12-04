@@ -8,6 +8,7 @@ use crate::ui::hitboxes::HitAction;
 use crate::ui::icons::{ControlIcons, cells, fit_cells};
 use crate::ui::player_pane::{aux_controls_width, draw_aux_controls};
 use crate::ui::terminal_graphics::{PlacementRequest, RasterSource, Surface};
+use crate::ui::theme;
 use image::{Rgba, RgbaImage};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -333,12 +334,7 @@ fn draw_side_lyrics(frame: &mut Frame, app: &mut App, area: Rect) {
     cover_pane::draw(frame, app, cols[1]);
 
     let vlines: Vec<Line> = (0..cols[2].height)
-        .map(|_| {
-            Line::from(Span::styled(
-                " │ ",
-                Style::default().fg(Color::Rgb(42, 46, 56)),
-            ))
-        })
+        .map(|_| Line::from(Span::styled(" │ ", Style::default().fg(theme::LINE))))
         .collect();
     frame.render_widget(Paragraph::new(vlines), cols[2]);
 
@@ -412,12 +408,12 @@ fn build_active_word_line(
     }
 
     let sung_style = Style::default()
-        .fg(Color::Rgb(215, 222, 236))
+        .fg(theme::TEXT)
         .add_modifier(Modifier::BOLD);
     let cur_style = Style::default()
         .fg(accent)
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-    let upcoming_style = Style::default().fg(Color::Rgb(145, 155, 175));
+    let upcoming_style = Style::default().fg(theme::MUTED);
 
     let mut spans: Vec<Span<'static>> = Vec::with_capacity(words.len() * 2 + 1);
     for (i, w) in words.iter().enumerate() {
@@ -440,8 +436,8 @@ fn build_active_word_line(
 fn draw_karaoke_block(frame: &mut Frame, app: &App, area: Rect, max_lines: usize) {
     let pos_ms = app.snapshot.position_ms;
     let accent = accent_color(app);
-    let dim_near = Style::default().fg(Color::Rgb(110, 118, 134));
-    let dim_far = Style::default().fg(Color::Rgb(68, 74, 88));
+    let dim_near = Style::default().fg(theme::DIM);
+    let dim_far = Style::default().fg(theme::DIM);
 
     let out_lines: Vec<Line<'static>> = match &app.lyrics {
         LyricsState::Idle => vec![],
@@ -501,8 +497,8 @@ fn draw_karaoke_block(frame: &mut Frame, app: &App, area: Rect, max_lines: usize
 fn draw_side_focused_lyrics(frame: &mut Frame, app: &App, area: Rect) {
     let pos_ms = app.snapshot.position_ms;
     let accent = accent_color(app);
-    let dim_prev_next = Style::default().fg(Color::Rgb(105, 114, 130));
-    let far = Style::default().fg(Color::Rgb(70, 76, 90));
+    let dim_prev_next = Style::default().fg(theme::DIM);
+    let far = Style::default().fg(theme::DIM);
 
     let out_lines: Vec<Line<'static>> = match &app.lyrics {
         LyricsState::Idle => vec![
@@ -568,7 +564,7 @@ fn draw_side_focused_lyrics(frame: &mut Frame, app: &App, area: Rect) {
                     Line::from(Span::styled(
                         s.clone(),
                         Style::default()
-                            .fg(Color::White)
+                            .fg(theme::TEXT)
                             .add_modifier(Modifier::BOLD),
                     ))
                 })
@@ -625,7 +621,7 @@ fn draw_zen_transport(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(
         Paragraph::new(fit_cells(&track_label, cols[0].width)).style(
             Style::default()
-                .fg(Color::White)
+                .fg(theme::TEXT)
                 .add_modifier(Modifier::BOLD),
         ),
         cols[0],
@@ -640,7 +636,7 @@ fn draw_zen_transport(frame: &mut Frame, app: &mut App, area: Rect) {
         };
         let knob = ((bar_w.saturating_sub(1)) as f64 * ratio).round() as usize;
         let line = Line::from(vec![
-            Span::styled("━".repeat(knob), Style::default().fg(Color::White)),
+            Span::styled("━".repeat(knob), Style::default().fg(theme::TEXT)),
             Span::styled(
                 "●",
                 Style::default()
@@ -649,7 +645,7 @@ fn draw_zen_transport(frame: &mut Frame, app: &mut App, area: Rect) {
             ),
             Span::styled(
                 "─".repeat(bar_w.saturating_sub(knob + 1)),
-                Style::default().fg(Color::Rgb(55, 62, 76)),
+                Style::default().fg(theme::LINE),
             ),
         ]);
         frame.render_widget(Paragraph::new(line), cols[1]);
@@ -657,7 +653,7 @@ fn draw_zen_transport(frame: &mut Frame, app: &mut App, area: Rect) {
 
     frame.render_widget(
         Paragraph::new(fit_cells(&time_str, cols[2].width))
-            .style(Style::default().fg(Color::Rgb(135, 145, 165))),
+            .style(Style::default().fg(theme::MUTED)),
         cols[2],
     );
     draw_aux_controls(frame, app, cols[3], &icons);

@@ -577,7 +577,7 @@ fn yt_download(
 fn install_yt_dlp_helper() -> StreamResult {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(90)))
-        .user_agent("term-player/0.1")
+        .user_agent("mus-term/0.4")
         .build()
         .new_agent();
 

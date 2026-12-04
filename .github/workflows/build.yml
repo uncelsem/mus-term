@@ -28,7 +28,7 @@ jobs:
       - name: Prepare artifact
         run: |
           mkdir -p release-assets
-          cp target/release/term-player release-assets/music-linux-x86_64
+          cp target/release/mus-term release-assets/music-linux-x86_64
           chmod +x release-assets/music-linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
@@ -51,7 +51,7 @@ jobs:
       - name: Prepare artifact
         run: |
           mkdir -p release-assets
-          cp target/release/term-player release-assets/music-linux-aarch64
+          cp target/release/mus-term release-assets/music-linux-aarch64
           chmod +x release-assets/music-linux-aarch64
       - uses: actions/upload-artifact@v4
         with:
@@ -73,7 +73,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Copy-Item target/release/term-player.exe release-assets/music.exe
+          Copy-Item target/release/mus-term.exe release-assets/music.exe
       - uses: actions/upload-artifact@v4
         with:
           name: music-windows-x86_64
@@ -117,7 +117,7 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}
-          name: music-cli ${{ steps.tag.outputs.name }}
+          name: mus-term ${{ steps.tag.outputs.name }}
           generate_release_notes: true
           make_latest: true
           files: |
