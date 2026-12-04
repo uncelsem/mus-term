@@ -275,6 +275,21 @@ impl Api {
         }
     }
 
+    /// Похожие треки: из них собирается волна SoundCloud.
+    pub(super) fn related(&self, item: &YtTrackItem) -> Result<Vec<YtTrackItem>, String> {
+        let id = item
+            .id
+            .strip_prefix(ID_PREFIX)
+            .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or("волна строится только от треков SoundCloud")?;
+        let limit = SEARCH_LIMIT.to_string();
+        let page = self.json(
+            &format!("{}/tracks/{id}/related", self.api),
+            &[("limit", &limit)],
+        )?;
+        Ok(collection(&page))
+    }
+
     /// Скачивает трек в `dir/<stem>.<ext>` и возвращает путь к готовому файлу.
     pub(super) fn download(
         &self,

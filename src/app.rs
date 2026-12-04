@@ -41,6 +41,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+/// Что удаляется после подтверждения повторным нажатием.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteTarget {
+    /// Трек локальной библиотеки.
+    Local(TrackId),
+    /// Сохранённый сердечком трек SoundCloud или YouTube Music.
+    Saved(String),
+}
+
+/// Сколько ждать второго нажатия, подтверждающего удаление.
+const DELETE_CONFIRM_SECS: u64 = 5;
+
 pub struct PendingDevice {
     request_id: RequestId,
     pub device: Option<String>,
@@ -133,6 +145,8 @@ pub struct App {
     pub hitboxes: HitboxRegistry,
     /// Ползунок громкости, который сейчас тянут мышью.
     pub volume_drag: Option<ratatui::layout::Rect>,
+    /// Удаление ждёт подтверждения повторным нажатием.
+    pending_delete: Option<(DeleteTarget, Instant)>,
     pub should_quit: bool,
 
     next_req_id: RequestId,
@@ -251,6 +265,7 @@ impl App {
             status_msg: None,
             hitboxes: HitboxRegistry::default(),
             volume_drag: None,
+            pending_delete: None,
             should_quit: false,
             next_req_id: 1,
             #[cfg(test)]
@@ -522,6 +537,7 @@ impl App {
 
         self.refresh_prefetch_near_eof();
         self.prefetch_mix();
+        self.prefetch_soundcloud_wave();
         self.analyzer.update(dt_secs, is_playing);
 
         self.drain_library_events();
@@ -1056,6 +1072,65 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Удаление необратимо: первое нажатие спрашивает, второе в течение 5 секунд удаляет.
+    pub(crate) fn confirm_delete(&mut self, target: DeleteTarget, prompt: String) -> bool {
+        if self.pending_delete.as_ref().is_some_and(|(pending, at)| {
+            *pending == target && at.elapsed().as_secs() < DELETE_CONFIRM_SECS
+        }) {
+            self.pending_delete = None;
+            return true;
+        }
+        self.pending_delete = Some((target, Instant::now()));
+        self.set_status(prompt);
+        false
+    }
+
+    /// Удаляет файл с диска и убирает его из библиотеки и сохранённых треков.
+    pub(crate) fn delete_track_file(&mut self, path: &std::path::Path, title: &str) {
+        match std::fs::remove_file(path) {
+            Ok(()) => {
+                self.soundcloud.forget_saved(path);
+                self.start_library_scan();
+                self.set_status(format!("Удалено: {title}"));
+            }
+            Err(error) => self.set_status(format!(
+                "Не удалось удалить «{title}»: {error}. Если трек играет, останови его"
+            )),
+        }
+    }
+
+    /// `Delete` в локальной библиотеке: удалить выбранный трек с диска.
+    pub fn delete_selected_local(&mut self) {
+        let Some(id) = self
+            .local_rows
+            .get(self.selected_idx)
+            .and_then(|row| row.track)
+        else {
+            return;
+        };
+        let Some(track) = self.local_track(id) else {
+            return;
+        };
+        let TrackSource::Local(path) = &track.source else {
+            return;
+        };
+        let path = path.clone();
+        let title = if track.artist.is_empty() {
+            track.title.clone()
+        } else {
+            format!("{} — {}", track.artist, track.title)
+        };
+        let prompt = format!("Удалить «{title}» с диска? Нажми Delete ещё раз");
+        if !self.confirm_delete(DeleteTarget::Local(id), prompt) {
+            return;
+        }
+        // Играющий файл сначала отпускаем: на Windows открытый файл не удаляется.
+        if self.snapshot.track_id == Some(id) {
+            let _ = self.audio.cmd_tx.send(AudioCommand::Stop);
+        }
+        self.delete_track_file(&path, &title);
     }
 
     pub fn toggle_icon_set(&mut self) {
