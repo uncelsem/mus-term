@@ -346,7 +346,9 @@ pub fn spawn_resolver(name: &str, responses: Sender<ResolveResponse>) -> Sender<
                         &request.session,
                     )
                 };
-                let result = if !request.session.active() {
+                let result = if super::soundcloud::is_soundcloud(&request.item) {
+                    super::soundcloud::resolve(&request.item)
+                } else if !request.session.active() {
                     Err("Сессия YouTube завершена".into())
                 } else if request.session.cookies().is_some() {
                     resolve()

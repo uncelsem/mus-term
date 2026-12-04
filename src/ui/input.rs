@@ -215,7 +215,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 match app.active_tab {
                     SourceTab::Local => app.go_up_local(),
                     SourceTab::YouTube => app.ytm_back(),
-                    SourceTab::Radio => {}
+                    SourceTab::Radio | SourceTab::SoundCloud => {}
                 }
             }
         }
@@ -241,6 +241,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 SourceTab::Local => app.selected_idx = 0,
                 SourceTab::YouTube => app.ytm_move_card(app.ytm.current.shelf, isize::MIN),
                 SourceTab::Radio => app.radio_selected = 0,
+                SourceTab::SoundCloud => app.soundcloud.selected = 0,
             }
         }
         KeyCode::End => {
@@ -253,6 +254,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 SourceTab::Radio if !app.radio_stations.is_empty() => {
                     app.radio_selected = app.radio_stations.len() - 1;
                 }
+                SourceTab::SoundCloud => app.soundcloud_move(isize::MAX),
                 _ => {}
             }
         }
@@ -289,7 +291,11 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         {
             app.ytm_start_mix()
         }
+        KeyCode::Char('d' | 'D') if app.active_tab == SourceTab::SoundCloud => {
+            app.heart_soundcloud()
+        }
         KeyCode::Char('d') | KeyCode::Char('D') => app.download_selected_yt(),
+        KeyCode::Char('l' | 'L') => app.heart_soundcloud(),
         KeyCode::Char('i') | KeyCode::Char('I') => {
             if app.active_tab == SourceTab::YouTube && !app.ytm.capabilities.helper {
                 app.install_yt_dlp();
@@ -301,6 +307,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('1') => app.switch_tab(SourceTab::Local),
         KeyCode::Char('2') => app.switch_tab(SourceTab::YouTube),
         KeyCode::Char('3') => app.switch_tab(SourceTab::Radio),
+        KeyCode::Char('4') => app.switch_tab(SourceTab::SoundCloud),
         _ => {}
     }
 }
@@ -403,6 +410,8 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
                 app.hitboxes.invalidate();
             }
             HitAction::Sort => app.cycle_sort(false),
+            HitAction::ScHeart(index) => app.heart_soundcloud_row(index),
+            HitAction::ScCurrentHeart => app.heart_current_soundcloud(),
             HitAction::TrackList => app.click_active_list_row(usize::from(point.y - target.rect.y)),
             HitAction::Volume if app.showing_ytm() => {
                 let fraction = f32::from(point.x - target.rect.x)

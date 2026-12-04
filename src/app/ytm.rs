@@ -502,6 +502,9 @@ impl App {
                 let QueueSource::Ytm(item) = &self.queue.current()?.source else {
                     return None;
                 };
+                if crate::core::stream::soundcloud::is_soundcloud(item) {
+                    return None;
+                }
                 Some((item.clone(), wave_target(item.id.clone(), None)))
             });
         let Some((item, target)) = seed else {
