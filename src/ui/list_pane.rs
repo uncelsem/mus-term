@@ -472,6 +472,37 @@ fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
         take_line(&mut area);
     }
 
+    // Разделы «треки / плейлисты», когда нашлись плейлисты.
+    if !app.soundcloud.playlists.is_empty() && area.height > 4 {
+        use crate::app::soundcloud::ScView;
+        let line = take_line(&mut area);
+        let mut x = line.x;
+        let tabs = [
+            (ScView::Tracks, "F1 треки", app.soundcloud.tracks.len()),
+            (
+                ScView::Playlists,
+                "F2 плейлисты",
+                app.soundcloud.playlists.len(),
+            ),
+        ];
+        for (view, label, count) in tabs {
+            let text = format!("{label} {count}");
+            let width = text.width() as u16;
+            let rect = Rect::new(x, line.y, width, 1).intersection(line);
+            let style = if app.soundcloud.view == view {
+                Style::default()
+                    .fg(theme::TEXT)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            } else {
+                Style::default().fg(theme::MUTED)
+            };
+            frame.render_widget(Paragraph::new(text).style(style), rect);
+            app.hitboxes.add(rect, HitAction::ScView(view));
+            x = rect.right() + 3;
+        }
+        take_line(&mut area);
+    }
+
     let state = &app.soundcloud;
     if state.is_empty() {
         let msg = if state.busy && state.title == crate::app::soundcloud::POPULAR_TITLE {
