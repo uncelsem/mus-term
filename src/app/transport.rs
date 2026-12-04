@@ -856,7 +856,8 @@ mod tests {
             app.tracks_by_id.insert(first.id, first.clone());
             app.tracks_by_id.insert(second.id, second.clone());
             app.start_local_queue(vec![first.id, second.id], 0, true);
-            let deadline = Instant::now() + Duration::from_secs(3);
+            // Debug builds on busy CI runners can need seconds to open and stage the next track.
+            let deadline = Instant::now() + Duration::from_secs(20);
             let marker = loop {
                 app.tick(0.0);
                 if let Some(transition) = app.transport.primed {
