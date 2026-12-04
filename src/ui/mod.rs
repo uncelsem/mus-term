@@ -257,7 +257,9 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
         Line::from("  v / g / e         обложка · ASCII/Pixel/HD · визуализатор"),
         Line::from("  h / р              руки в Zen с обложкой по центру"),
         Line::from("  d / b / i         скачать с youtube / ★ радио / установить yt-dlp"),
-        Line::from("  l / клик по ♥     сохранить трек soundcloud в папку SoundCloud"),
+        Line::from("  l / клик по ♥     сохранить трек или весь плейлист (♥ ещё раз — удалить)"),
+        Line::from("  delete ×2         удалить выбранный трек с диска"),
+        Line::from("  backspace         назад из плейлиста soundcloud"),
         #[cfg(windows)]
         Line::from("  o                 настройки (выбор ЦАП / WASAPI Shared & Exclusive)"),
         #[cfg(not(windows))]

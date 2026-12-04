@@ -72,11 +72,6 @@ fn large_artwork(url: &str) -> String {
 static API: LazyLock<Api> =
     LazyLock::new(|| Api::production(app_data_dir().join("soundcloud_client_id")));
 
-/// Поиск по тексту или открытие ссылки на трек, плейлист или профиль SoundCloud.
-pub fn search(query: &str) -> Result<Vec<YtTrackItem>, String> {
-    API.search(query)
-}
-
 /// Плейлист или альбом SoundCloud: открывается по ссылке в той же сетке.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScPlaylist {
@@ -577,6 +572,17 @@ pub enum ScRequest {
         item: YtTrackItem,
         save_folder: PathBuf,
     },
+    /// Скачать все треки плейлиста в папку с его названием.
+    SavePlaylist {
+        playlist: ScPlaylist,
+        save_root: PathBuf,
+    },
+    /// Похожие треки для волны SoundCloud.
+    Related {
+        request_id: u64,
+        item: YtTrackItem,
+        save_root: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -592,6 +598,14 @@ pub struct ScFound {
     pub tracks: Vec<ScTrack>,
 }
 
+/// Итог сохранения плейлиста.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistSaved {
+    pub folder: PathBuf,
+    pub saved: usize,
+    pub failed: usize,
+}
+
 #[derive(Debug)]
 pub enum ScResponse {
     Search {
@@ -603,15 +617,99 @@ pub enum ScResponse {
     Saved {
         item: YtTrackItem,
         result: Result<PathBuf, String>,
+        /// Пересканировать библиотеку сразу; треки плейлиста сканируются один раз в конце.
+        rescan: bool,
+    },
+    PlaylistProgress {
+        url: String,
+        done: usize,
+        total: usize,
+    },
+    PlaylistSaved {
+        url: String,
+        title: String,
+        result: Result<PlaylistSaved, String>,
+    },
+    Related {
+        request_id: u64,
+        result: Result<Vec<ScTrack>, String>,
     },
 }
 
-/// Поиск и сохранение идут в отдельных потоках: долгая загрузка не задерживает поиск.
+/// Похожие треки SoundCloud.
+pub fn related(item: &YtTrackItem) -> Result<Vec<YtTrackItem>, String> {
+    API.related(item)
+}
+
+/// Папка плейлиста внутри «SoundCloud» библиотеки.
+pub fn playlist_folder(root: &Path, playlist: &ScPlaylist) -> PathBuf {
+    root.join(SAVE_FOLDER)
+        .join(sanitize_file_name(&playlist.title))
+}
+
+/// Скачивает треки плейлиста по одному, сообщая о каждом; уже сохранённые пропускаются быстро.
+fn save_playlist(
+    playlist: &ScPlaylist,
+    root: &Path,
+    tracks: impl FnOnce(&str) -> Result<Vec<YtTrackItem>, String>,
+    mut save_one: impl FnMut(&YtTrackItem, &Path) -> Result<PathBuf, String>,
+    mut report: impl FnMut(ScResponse) -> bool,
+) -> Result<PlaylistSaved, String> {
+    let items = tracks(&playlist.url)?;
+    if items.is_empty() {
+        return Err("в плейлисте нет треков".into());
+    }
+    let folder = playlist_folder(root, playlist);
+    let total = items.len();
+    let (mut saved, mut failed) = (0, 0);
+    for (done, item) in items.into_iter().enumerate() {
+        let result = save_one(&item, &folder);
+        match result {
+            Ok(_) => saved += 1,
+            Err(_) => failed += 1,
+        }
+        let alive = report(ScResponse::Saved {
+            item,
+            result,
+            rescan: false,
+        }) && report(ScResponse::PlaylistProgress {
+            url: playlist.url.clone(),
+            done: done + 1,
+            total,
+        });
+        if !alive {
+            break;
+        }
+    }
+    Ok(PlaylistSaved {
+        folder,
+        saved,
+        failed,
+    })
+}
+
+enum SaveJob {
+    Track(YtTrackItem, PathBuf),
+    Playlist(ScPlaylist, PathBuf),
+}
+
+fn with_saved(root: &Path, items: Vec<YtTrackItem>) -> Vec<ScTrack> {
+    items
+        .into_iter()
+        .map(|item| ScTrack {
+            saved: saved_path(&folder_for(root, &item), &item),
+            item,
+        })
+        .collect()
+}
+
+/// Поиск, сохранение и волна идут в отдельных потоках и не задерживают друг друга.
 pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
     let (request_tx, request_rx) = bounded::<ScRequest>(32);
-    let (response_tx, response_rx) = bounded::<ScResponse>(32);
+    let (response_tx, response_rx) = bounded::<ScResponse>(64);
     let (search_tx, search_rx) = bounded::<(u64, Option<String>, PathBuf)>(8);
-    let (save_tx, save_rx) = bounded::<(YtTrackItem, PathBuf)>(32);
+    let (save_tx, save_rx) = bounded::<SaveJob>(32);
+    let (wave_tx, wave_rx) = bounded::<(u64, YtTrackItem, PathBuf)>(4);
 
     let responses = response_tx.clone();
     let _ = std::thread::Builder::new()
@@ -640,13 +738,7 @@ pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
                 };
                 let result = found.map(|(playlists, items)| ScFound {
                     playlists,
-                    tracks: items
-                        .into_iter()
-                        .map(|item| ScTrack {
-                            saved: saved_path(&folder_for(&root, &item), &item),
-                            item,
-                        })
-                        .collect(),
+                    tracks: with_saved(&root, items),
                 });
                 if responses
                     .send(ScResponse::Search {
@@ -660,13 +752,51 @@ pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
                 }
             }
         });
+    let responses = response_tx.clone();
     let _ = std::thread::Builder::new()
         .name("soundcloud-save".into())
         .spawn(move || {
-            while let Ok((item, folder)) = save_rx.recv() {
-                let result = save(&item, &folder);
+            while let Ok(job) = save_rx.recv() {
+                let sent = match job {
+                    SaveJob::Track(item, folder) => {
+                        let result = save(&item, &folder);
+                        responses
+                            .send(ScResponse::Saved {
+                                item,
+                                result,
+                                rescan: true,
+                            })
+                            .is_ok()
+                    }
+                    SaveJob::Playlist(playlist, root) => {
+                        let result = save_playlist(
+                            &playlist,
+                            &root,
+                            |url| find(url).map(|(_, tracks)| tracks),
+                            save,
+                            |response| responses.send(response).is_ok(),
+                        );
+                        responses
+                            .send(ScResponse::PlaylistSaved {
+                                url: playlist.url,
+                                title: playlist.title,
+                                result,
+                            })
+                            .is_ok()
+                    }
+                };
+                if !sent {
+                    break;
+                }
+            }
+        });
+    let _ = std::thread::Builder::new()
+        .name("soundcloud-wave".into())
+        .spawn(move || {
+            while let Ok((request_id, item, root)) = wave_rx.recv() {
+                let result = related(&item).map(|items| with_saved(&root, items));
                 if response_tx
-                    .send(ScResponse::Saved { item, result })
+                    .send(ScResponse::Related { request_id, result })
                     .is_err()
                 {
                     break;
@@ -688,8 +818,17 @@ pub fn spawn_worker() -> (Sender<ScRequest>, Receiver<ScResponse>) {
                         save_root,
                     } => search_tx.send((request_id, None, save_root)).is_ok(),
                     ScRequest::Save { item, save_folder } => {
-                        save_tx.send((item, save_folder)).is_ok()
+                        save_tx.send(SaveJob::Track(item, save_folder)).is_ok()
                     }
+                    ScRequest::SavePlaylist {
+                        playlist,
+                        save_root,
+                    } => save_tx.send(SaveJob::Playlist(playlist, save_root)).is_ok(),
+                    ScRequest::Related {
+                        request_id,
+                        item,
+                        save_root,
+                    } => wave_tx.send((request_id, item, save_root)).is_ok(),
                 };
                 if !sent {
                     break;
@@ -943,6 +1082,76 @@ pub(crate) mod tests {
         let tag = tagged.primary_tag().unwrap();
         assert_eq!(tag.title().as_deref(), Some("Song"));
         assert_eq!(tag.artist().as_deref(), Some("Artist"));
+    }
+
+    #[test]
+    fn playlists_are_saved_track_by_track_into_their_own_folder() {
+        let fixture = TestLibrary::new();
+        let playlist = ScPlaylist {
+            url: "https://soundcloud.com/u/sets/gym".into(),
+            title: "Gym: Phonk?".into(),
+            author: "Owner".into(),
+            track_count: 3,
+            thumbnail: None,
+            album: false,
+        };
+        let mut reports = Vec::new();
+        let summary = save_playlist(
+            &playlist,
+            &fixture.0,
+            |url| {
+                assert_eq!(url, playlist.url);
+                Ok(vec![
+                    track("1", "One"),
+                    track("2", "Two"),
+                    track("3", "Three"),
+                ])
+            },
+            |item, folder| {
+                if item.title == "Two" {
+                    Err("зашифрован".into())
+                } else {
+                    Ok(folder.join(format!("{}.mp3", item.title)))
+                }
+            },
+            |response| {
+                reports.push(response);
+                true
+            },
+        )
+        .unwrap();
+        let folder = fixture.0.join(SAVE_FOLDER).join("Gym_ Phonk_");
+        assert_eq!(
+            summary,
+            PlaylistSaved {
+                folder,
+                saved: 2,
+                failed: 1
+            }
+        );
+        let progress: Vec<_> = reports
+            .iter()
+            .filter_map(|r| match r {
+                ScResponse::PlaylistProgress { done, total, .. } => Some((*done, *total)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(progress, [(1, 3), (2, 3), (3, 3)]);
+        assert!(
+            reports
+                .iter()
+                .all(|r| !matches!(r, ScResponse::Saved { rescan: true, .. }))
+        );
+        assert!(
+            save_playlist(
+                &playlist,
+                &fixture.0,
+                |_| Ok(vec![]),
+                |_, _| unreachable!(),
+                |_| true
+            )
+            .is_err()
+        );
     }
 
     #[test]

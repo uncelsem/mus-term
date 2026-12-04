@@ -1,7 +1,7 @@
 use super::App;
 use crate::core::queue::{QueueSource, ytm_track_id};
 use crate::core::stream::soundcloud::{self, ScPlaylist, ScRequest, ScResponse};
-use crate::core::types::{PlayerView, SourceTab, YtTrackItem};
+use crate::core::types::{PlayerView, RepeatMode, SourceTab, TrackSource, YtTrackItem};
 use crate::core::ytm::thumbnails::ThumbnailLoader;
 use crate::ui::text_input::TextField;
 use std::collections::{HashMap, HashSet};
@@ -54,6 +54,16 @@ pub struct ScState {
     request_id: u64,
     saved: HashMap<String, PathBuf>,
     saving: HashSet<String>,
+    /// Сохраняемые плейлисты: ссылка → (готово, всего).
+    playlist_progress: HashMap<String, (usize, usize)>,
+    saved_playlists: HashSet<String>,
+    /// Ожидаемый ответ с похожими треками для волны.
+    wave: Option<u64>,
+    wave_request: u64,
+    /// Очередь кончилась раньше, чем пришли похожие треки: играть их сразу.
+    wave_waiting: bool,
+    /// Трек, от которого уже строилась волна: не просим одно и то же дважды.
+    wave_seed: Option<String>,
 }
 
 impl ScState {
@@ -80,6 +90,33 @@ impl ScState {
 
     pub fn can_go_back(&self) -> bool {
         !self.history.is_empty()
+    }
+
+    /// Сердечко плейлиста: пустое, «…» во время сохранения или полное после него.
+    pub fn playlist_heart(&self, url: &str) -> Heart {
+        if self.playlist_progress.contains_key(url) {
+            Heart::Saving
+        } else if self.saved_playlists.contains(url) {
+            Heart::Saved
+        } else {
+            Heart::Empty
+        }
+    }
+
+    pub fn playlist_progress(&self, url: &str) -> Option<(usize, usize)> {
+        self.playlist_progress.get(url).copied()
+    }
+
+    /// Удалённый файл больше не считается сохранённым.
+    pub(crate) fn forget_saved(&mut self, path: &std::path::Path) {
+        self.saved.retain(|_, saved| saved != path);
+    }
+
+    /// Новая очередь отменяет ожидание прежней волны.
+    pub(crate) fn reset_wave(&mut self) {
+        self.wave = None;
+        self.wave_waiting = false;
+        self.wave_seed = None;
     }
 
     pub fn heart(&self, id: &str) -> Heart {
@@ -188,18 +225,103 @@ impl App {
                 }
                 self.hitboxes.invalidate();
             }
-            ScResponse::Saved { item, result } => {
+            ScResponse::Saved {
+                item,
+                result,
+                rescan,
+            } => {
                 self.soundcloud.saving.remove(&item.id);
                 match result {
                     Ok(path) => {
-                        if self.roots.iter().any(|root| path.starts_with(root)) {
-                            self.start_library_scan();
+                        if rescan {
+                            if self.roots.iter().any(|root| path.starts_with(root)) {
+                                self.start_library_scan();
+                            }
+                            self.set_status(format!("♥ Сохранено: {}", path.display()));
                         }
-                        self.set_status(format!("♥ Сохранено: {}", path.display()));
                         self.soundcloud.saved.insert(item.id, path);
                     }
-                    Err(message) => self.set_status(format!("Не удалось сохранить: {message}")),
+                    Err(message) if rescan => {
+                        self.set_status(format!("Не удалось сохранить: {message}"))
+                    }
+                    Err(_) => {}
                 }
+            }
+            ScResponse::PlaylistProgress { url, done, total } => {
+                self.soundcloud.playlist_progress.insert(url, (done, total));
+                self.set_status(format!("Сохраняю плейлист: {done} из {total}"));
+            }
+            ScResponse::PlaylistSaved { url, title, result } => {
+                self.soundcloud.playlist_progress.remove(&url);
+                match result {
+                    Ok(summary) => {
+                        if self
+                            .roots
+                            .iter()
+                            .any(|root| summary.folder.starts_with(root))
+                        {
+                            self.start_library_scan();
+                        }
+                        let failed = if summary.failed > 0 {
+                            format!(", не удалось: {}", summary.failed)
+                        } else {
+                            String::new()
+                        };
+                        self.set_status(format!(
+                            "♥ Плейлист «{title}» сохранён: {} в {}{failed}",
+                            crate::ui::sc_view::tracks_label(summary.saved as u32),
+                            summary.folder.display()
+                        ));
+                        self.soundcloud.saved_playlists.insert(url);
+                    }
+                    Err(message) => {
+                        self.set_status(format!("Плейлист «{title}» не сохранён: {message}"))
+                    }
+                }
+            }
+            ScResponse::Related { request_id, result } => {
+                if self.soundcloud.wave != Some(request_id) {
+                    return;
+                }
+                self.soundcloud.wave = None;
+                let waiting = std::mem::take(&mut self.soundcloud.wave_waiting);
+                let found = match result {
+                    Ok(found) => found,
+                    Err(message) => {
+                        self.set_status(format!("Волна SoundCloud недоступна: {message}"));
+                        return;
+                    }
+                };
+                let mut seen = HashSet::new();
+                let entries: Vec<_> = found
+                    .into_iter()
+                    .filter_map(|track| {
+                        let id = ytm_track_id(&track.item.id);
+                        if self.queue.contains_track(id) || !seen.insert(id) {
+                            return None;
+                        }
+                        if let Some(path) = track.saved {
+                            self.soundcloud.saved.insert(track.item.id.clone(), path);
+                        }
+                        Some((id, QueueSource::Ytm(track.item)))
+                    })
+                    .collect();
+                if entries.is_empty() {
+                    self.set_status("Волна SoundCloud: новых похожих треков нет");
+                    return;
+                }
+                let added = entries.len();
+                self.queue.append(entries);
+                if waiting {
+                    self.handle_track_ended();
+                } else {
+                    self.prime_next_track();
+                }
+                // После переключения, иначе сообщение затрёт «Загрузка…» следующего трека.
+                self.set_status(format!(
+                    "Волна SoundCloud: добавлено {} похожих",
+                    crate::ui::sc_view::tracks_label(added as u32)
+                ));
             }
         }
     }
@@ -292,6 +414,34 @@ impl App {
 
     /// Сердечко сохраняет трек файлом в папку «SoundCloud» или «YouTube Music» библиотеки.
     pub fn save_soundcloud_track(&mut self, item: YtTrackItem) {
+        // Полное сердечко убирает трек из библиотеки (после подтверждения).
+        if self.soundcloud.heart(&item.id) == Heart::Saved
+            && let Some(path) = self.soundcloud.saved.get(&item.id).cloned()
+            && path.is_file()
+        {
+            let prompt = format!(
+                "Убрать «{}» из библиотеки и удалить файл? Нажми ♥ ещё раз",
+                item.title
+            );
+            if self.confirm_delete(super::DeleteTarget::Saved(item.id.clone()), prompt) {
+                if self
+                    .queue
+                    .current()
+                    .is_some_and(|entry| entry.track_id == ytm_track_id(&item.id))
+                    && matches!(
+                        self.stream_now_playing.as_ref().map(|meta| &meta.source),
+                        Some(TrackSource::Local(playing)) if *playing == path
+                    )
+                {
+                    let _ = self
+                        .audio
+                        .cmd_tx
+                        .send(crate::core::types::AudioCommand::Stop);
+                }
+                self.delete_track_file(&path, &item.title);
+            }
+            return;
+        }
         // Уже сохранённый файл тоже идёт в фоновый поток: там дописываются недостающие
         // теги и обложка, а WebM пересохраняется в M4A.
         if self
@@ -326,15 +476,102 @@ impl App {
 
     pub fn heart_soundcloud_row(&mut self, index: usize) {
         let state = &self.soundcloud;
-        if let Some(item) = state
-            .track_index(index)
-            .and_then(|track| state.tracks.get(track))
-            .cloned()
+        match state.card(index) {
+            Some(ScCard::Track(item)) => {
+                let item = item.clone();
+                self.soundcloud.selected = index;
+                self.save_soundcloud_track(item);
+            }
+            Some(ScCard::Playlist(playlist)) => {
+                let playlist = playlist.clone();
+                self.soundcloud.selected = index;
+                self.save_soundcloud_playlist(playlist);
+            }
+            None => {}
+        }
+    }
+
+    /// `Delete` во вкладке SoundCloud удаляет только уже сохранённый трек.
+    pub fn delete_selected_soundcloud(&mut self) {
+        let state = &self.soundcloud;
+        match state.card(state.selected) {
+            Some(ScCard::Track(item)) if state.heart(&item.id) == Heart::Saved => {
+                let item = item.clone();
+                self.save_soundcloud_track(item);
+            }
+            Some(ScCard::Track(_)) => self.set_status("Этот трек не сохранён: удалять нечего"),
+            _ => {}
+        }
+    }
+
+    /// Сердечко плейлиста скачивает все его треки в папку с названием плейлиста.
+    pub fn save_soundcloud_playlist(&mut self, playlist: ScPlaylist) {
+        if let Some((done, total)) = self.soundcloud.playlist_progress(&playlist.url) {
+            self.set_status(format!("Плейлист уже сохраняется: {done} из {total}"));
+            return;
+        }
+        let root = soundcloud::save_root(&self.roots);
+        let folder = soundcloud::playlist_folder(&root, &playlist);
+        let total = playlist.track_count as usize;
+        let url = playlist.url.clone();
+        let title = playlist.title.clone();
+        if self
+            .sc_tx
+            .try_send(ScRequest::SavePlaylist {
+                playlist,
+                save_root: root,
+            })
+            .is_ok()
         {
-            self.soundcloud.selected = index;
-            self.save_soundcloud_track(item);
-        } else if state.card(index).is_some() {
-            self.set_status("Сердечко ставится на треки: открой плейлист и сохрани нужные");
+            self.soundcloud.playlist_progress.insert(url, (0, total));
+            self.set_status(format!(
+                "Сохраняю плейлист «{title}» ({}) в {}…",
+                crate::ui::sc_view::tracks_label(total as u32),
+                folder.display()
+            ));
+        } else {
+            self.set_status("Очередь сохранения занята. Повтори позже");
+        }
+    }
+
+    /// Когда в очереди SoundCloud играет последний трек, заранее просим похожие.
+    pub(super) fn prefetch_soundcloud_wave(&mut self) {
+        if self.config.repeat != RepeatMode::Off
+            || self.queue.remaining() > 0
+            || self.soundcloud.wave.is_some()
+        {
+            return;
+        }
+        let Some(QueueSource::Ytm(item)) = self.queue.current().map(|entry| &entry.source) else {
+            return;
+        };
+        if !soundcloud::is_soundcloud(item)
+            || self.soundcloud.wave_seed.as_deref() == Some(item.id.as_str())
+        {
+            return;
+        }
+        let item = item.clone();
+        self.soundcloud.wave_request += 1;
+        let request_id = self.soundcloud.wave_request;
+        self.soundcloud.wave_seed = Some(item.id.clone());
+        if self
+            .sc_tx
+            .try_send(ScRequest::Related {
+                request_id,
+                item,
+                save_root: soundcloud::save_root(&self.roots),
+            })
+            .is_ok()
+        {
+            self.soundcloud.wave = Some(request_id);
+        }
+    }
+
+    /// Очередь закончилась: если похожие треки уже в пути, играем их, как только придут.
+    pub(super) fn wait_for_soundcloud_wave(&mut self) {
+        if self.soundcloud.wave.is_some() {
+            self.soundcloud.wave_waiting = true;
+            self.set_status("Волна SoundCloud: подбираю похожие треки…");
         }
     }
 
@@ -366,6 +603,12 @@ mod tests {
     use crate::core::types::{AudioCommand, TrackSource};
     use crate::ui::sc_view::tracks_label;
     use crossbeam_channel::{Receiver, bounded};
+
+    /// Следующий запрос, кроме запросов волны (их шлёт очередь, закончившаяся на треке).
+    fn next_request(requests: &Receiver<ScRequest>) -> Option<ScRequest> {
+        std::iter::from_fn(|| requests.try_recv().ok())
+            .find(|request| !matches!(request, ScRequest::Related { .. }))
+    }
 
     fn worker(app: &mut App) -> Receiver<ScRequest> {
         let (tx, rx) = bounded(8);
@@ -550,8 +793,8 @@ mod tests {
         assert!(screen.contains("3 трека · Owner"));
         assert_eq!(app.soundcloud.len(), 3);
         assert!(
-            app.hitboxes.target(&HitAction::ScHeart(0)).is_none(),
-            "у плейлиста нет сердечка"
+            app.hitboxes.target(&HitAction::ScHeart(0)).is_some(),
+            "у плейлиста есть сердечко: оно сохраняет плейлист целиком"
         );
         assert!(app.hitboxes.target(&HitAction::ScHeart(1)).is_some());
 
@@ -561,21 +804,23 @@ mod tests {
         assert_eq!(resolves.try_recv().unwrap().item.id, "sc:2");
         assert_eq!(app.queue.track_ids().len(), 2);
 
+        // Сердечко плейлиста сохраняет его целиком.
         app.heart_soundcloud_row(0);
-        assert!(requests.try_recv().is_err());
-        assert!(
-            app.status_msg
-                .as_ref()
-                .unwrap()
-                .0
-                .contains("открой плейлист")
+        assert!(matches!(
+            next_request(&requests),
+            Some(ScRequest::SavePlaylist { ref playlist, .. }) if playlist.title == "Gym Phonk"
+        ));
+        assert_eq!(
+            app.soundcloud
+                .playlist_heart("https://soundcloud.com/u/sets/1"),
+            Heart::Saving
         );
 
         app.soundcloud.selected = 0;
         app.play_current_tab_selection();
-        let Ok(ScRequest::Search {
+        let Some(ScRequest::Search {
             request_id, query, ..
-        }) = requests.try_recv()
+        }) = next_request(&requests)
         else {
             panic!("плейлист открывается запросом по ссылке")
         };
@@ -619,7 +864,7 @@ mod tests {
         // Ответ плейлиста, пришедший после «Назад», не затирает результаты.
         app.soundcloud.selected = 0;
         app.soundcloud_play_selected();
-        let Ok(ScRequest::Search { request_id, .. }) = requests.try_recv() else {
+        let Some(ScRequest::Search { request_id, .. }) = next_request(&requests) else {
             panic!("expected playlist request")
         };
         crate::ui::input::handle_event(
@@ -635,6 +880,142 @@ mod tests {
             from_youtube: false,
         });
         assert_eq!(app.soundcloud.len(), 3);
+    }
+
+    #[test]
+    fn soundcloud_wave_appends_related_tracks_once_and_continues_at_the_end() {
+        let (mut app, _, _) = App::for_test(AppConfig::default());
+        let requests = worker(&mut app);
+        let (resolve_tx, resolves) = bounded(8);
+        app.resolve_tx = resolve_tx;
+        let seed = track("1", "Seed");
+        app.start_queue(
+            vec![(ytm_track_id(&seed.id), QueueSource::Ytm(seed.clone()))],
+            0,
+            true,
+            None,
+            false,
+        );
+        let Ok(ScRequest::Related {
+            request_id, item, ..
+        }) = requests.try_recv()
+        else {
+            panic!("последний трек очереди SoundCloud просит похожие")
+        };
+        assert_eq!(item.id, "sc:1");
+        app.tick(0.0);
+        assert!(
+            !std::iter::from_fn(|| requests.try_recv().ok())
+                .any(|r| matches!(r, ScRequest::Related { .. })),
+            "похожие для одного трека запрашиваются один раз"
+        );
+        let _ = resolves.try_recv();
+
+        // Очередь кончилась раньше ответа: волна сама продолжает игру.
+        app.handle_track_ended();
+        assert!(
+            app.status_msg
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("подбираю похожие")
+        );
+        app.handle_soundcloud(ScResponse::Related {
+            request_id,
+            result: Ok(vec![
+                ScTrack {
+                    item: seed.clone(),
+                    saved: None,
+                },
+                ScTrack {
+                    item: track("2", "Next"),
+                    saved: None,
+                },
+                ScTrack {
+                    item: track("3", "Later"),
+                    saved: None,
+                },
+            ]),
+        });
+        assert_eq!(
+            app.queue.track_ids().len(),
+            3,
+            "уже игравший трек не повторяется"
+        );
+        assert_eq!(resolves.try_recv().unwrap().item.id, "sc:2");
+        assert!(
+            app.status_msg
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Волна SoundCloud")
+        );
+
+        // С повтором очередь крутится сама, волна не нужна.
+        let mut config = AppConfig::default();
+        config.repeat = RepeatMode::All;
+        let (mut app, _, _) = App::for_test(config);
+        let requests = worker(&mut app);
+        app.resolve_tx = bounded(8).0;
+        app.start_queue(
+            vec![(ytm_track_id(&seed.id), QueueSource::Ytm(seed))],
+            0,
+            true,
+            None,
+            false,
+        );
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn delete_removes_a_local_track_only_after_confirmation() {
+        use crate::core::library::{LibraryEvent, ScanBatch, ScanUpdate};
+        let fixture = TestLibrary::new();
+        let local = fixture.track("music/doomed.mp3");
+        let TrackSource::Local(path) = &local.source else {
+            panic!()
+        };
+        std::fs::write(path, b"audio").unwrap();
+        let (mut app, _, _) = App::for_test(AppConfig::default());
+        app.roots = vec![fixture.0.join("music")];
+        let (tx, rx) = bounded(1);
+        tx.send(LibraryEvent {
+            generation: 0,
+            update: ScanUpdate::Batch(ScanBatch {
+                tracks: vec![local.clone()],
+                ..ScanBatch::default()
+            }),
+        })
+        .unwrap();
+        app.library_rx = rx;
+        app.tick(0.0);
+        app.selected_idx = app
+            .local_rows
+            .iter()
+            .position(|row| row.track == Some(local.id))
+            .unwrap();
+
+        let delete = |app: &mut App| {
+            crate::ui::input::handle_event(
+                app,
+                crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Delete,
+                    crossterm::event::KeyModifiers::NONE,
+                )),
+            );
+        };
+        delete(&mut app);
+        assert!(path.exists(), "первое нажатие только спрашивает");
+        assert!(
+            app.status_msg
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Нажми Delete ещё раз")
+        );
+        delete(&mut app);
+        assert!(!path.exists(), "второе нажатие удаляет файл");
+        assert!(app.status_msg.as_ref().unwrap().0.starts_with("Удалено"));
     }
 
     #[test]
@@ -685,22 +1066,31 @@ mod tests {
         app.handle_soundcloud(ScResponse::Saved {
             item: item.clone(),
             result: Ok(path.clone()),
+            rescan: true,
         });
         assert_eq!(app.soundcloud.heart(&item.id), Heart::Saved);
         assert!(
             app.scanning,
             "сохранённый трек появляется в локальной библиотеке"
         );
-        // Повторное сердечко проверяет файл: фоновый поток допишет теги, если их нет.
-        app.heart_soundcloud();
-        assert!(matches!(requests.try_recv(), Ok(ScRequest::Save { .. })));
-        assert_eq!(app.soundcloud.heart(&item.id), Heart::Saving);
-        app.handle_soundcloud(ScResponse::Saved {
-            item: item.clone(),
-            result: Ok(path.clone()),
-        });
 
-        std::fs::remove_file(&path).unwrap();
+        // Полное сердечко убирает трек: первое нажатие спрашивает, второе удаляет файл.
+        app.heart_soundcloud();
+        assert!(requests.try_recv().is_err());
+        assert!(path.exists(), "без подтверждения ничего не удаляется");
+        assert!(
+            app.status_msg
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Нажми ♥ ещё раз")
+        );
+        app.heart_soundcloud();
+        assert!(!path.exists(), "файл удалён после подтверждения");
+        assert_eq!(app.soundcloud.heart(&item.id), Heart::Empty);
+        assert!(app.status_msg.as_ref().unwrap().0.starts_with("Удалено"));
+
+        // После удаления сердечко снова сохраняет.
         app.heart_soundcloud();
         assert!(matches!(requests.try_recv(), Ok(ScRequest::Save { .. })));
     }
@@ -767,7 +1157,7 @@ mod tests {
             );
         };
         click(&mut app, HitAction::ScHeart(1));
-        let Ok(ScRequest::Save { item, .. }) = requests.try_recv() else {
+        let Some(ScRequest::Save { item, .. }) = next_request(&requests) else {
             panic!("heart in the list must save")
         };
         assert_eq!(item.id, "sc:2");
@@ -794,7 +1184,7 @@ mod tests {
         app.snapshot.track_id = Some(id);
         assert!(draw(&mut app).contains("♥ One"));
         click(&mut app, HitAction::ScCurrentHeart);
-        let Ok(ScRequest::Save { item, .. }) = requests.try_recv() else {
+        let Some(ScRequest::Save { item, .. }) = next_request(&requests) else {
             panic!("heart in the player must save")
         };
         assert_eq!(
@@ -821,7 +1211,7 @@ mod tests {
         );
         app.switch_tab(SourceTab::Local);
         app.heart_soundcloud();
-        let ScRequest::Save { item, .. } = requests.try_recv().unwrap() else {
+        let Some(ScRequest::Save { item, .. }) = next_request(&requests) else {
             panic!("expected save")
         };
         assert_eq!(item.id, "sc:9");

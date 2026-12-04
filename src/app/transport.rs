@@ -77,6 +77,7 @@ impl App {
         self.queue.continuation = continuation;
         self.queue.is_mix = mix;
         self.ytm.reset_mix();
+        self.soundcloud.reset_wave();
         self.audio.set_queue_revision(self.queue.revision);
         if matches!(
             self.queue.current().map(|entry| &entry.source),
@@ -136,6 +137,7 @@ impl App {
             }
         }
         self.prefetch_mix();
+        self.prefetch_soundcloud_wave();
     }
 
     fn resolve_key(&mut self, entry_id: QueueEntryId) -> ResolveKey {
@@ -534,6 +536,7 @@ impl App {
         } else {
             self.queue.revision += 1;
             self.wait_for_mix();
+            self.wait_for_soundcloud_wave();
         }
     }
 

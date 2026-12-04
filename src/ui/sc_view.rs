@@ -143,10 +143,12 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
         } else {
             Style::new().fg(theme::TEXT)
         };
-        let (badge, badge_style) = match &card.track_id {
-            Some(id) => heart_glyph(app.soundcloud.heart(id)),
-            None => ("▤", Style::new().fg(ACCENT)),
+        let heart = match (&card.track_id, &card.playlist_url) {
+            (Some(id), _) => app.soundcloud.heart(id),
+            (None, Some(url)) => app.soundcloud.playlist_heart(url),
+            (None, None) => crate::app::soundcloud::Heart::Empty,
         };
+        let (badge, badge_style) = heart_glyph(heart);
         let marker = if is_playing { "▶ " } else { "" };
         let title = format!("{marker}{}", card.title);
         let title_width = rect.width.saturating_sub(2);
@@ -158,12 +160,10 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
                 Paragraph::new(Line::from(line)),
                 Rect::new(rect.x, meta_y, rect.width, 1),
             );
-            if card.track_id.is_some() {
-                app.hitboxes.add(
-                    Rect::new(rect.x, meta_y, 2.min(rect.width), 1),
-                    HitAction::ScHeart(index),
-                );
-            }
+            app.hitboxes.add(
+                Rect::new(rect.x, meta_y, 2.min(rect.width), 1),
+                HitAction::ScHeart(index),
+            );
         }
         if meta_y + 1 < area.bottom() {
             frame.render_widget(
@@ -179,6 +179,7 @@ struct CardText {
     title: String,
     subtitle: String,
     track_id: Option<String>,
+    playlist_url: Option<String>,
     has_thumbnail: bool,
 }
 
@@ -186,7 +187,7 @@ impl CardText {
     fn new(state: &crate::app::soundcloud::ScState, index: usize) -> Option<Self> {
         Some(match state.card(index)? {
             ScCard::Playlist(playlist) => Self {
-                title: playlist.title.clone(),
+                title: format!("▤ {}", playlist.title),
                 // Карточка узкая: значок ▤ уже говорит, что это плейлист.
                 subtitle: format!(
                     "{}{} · {}",
@@ -195,10 +196,14 @@ impl CardText {
                     } else {
                         ""
                     },
-                    tracks_label(playlist.track_count),
+                    match state.playlist_progress(&playlist.url) {
+                        Some((done, total)) => format!("сохраняю {done} из {total}"),
+                        None => tracks_label(playlist.track_count),
+                    },
                     playlist.author
                 ),
                 track_id: None,
+                playlist_url: Some(playlist.url.clone()),
                 has_thumbnail: playlist.thumbnail.is_some(),
             },
             ScCard::Track(item) => Self {
@@ -208,6 +213,7 @@ impl CardText {
                     None => item.artist.clone(),
                 },
                 track_id: Some(item.id.clone()),
+                playlist_url: None,
                 has_thumbnail: item.thumbnail.is_some(),
             },
         })
