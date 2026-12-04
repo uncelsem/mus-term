@@ -132,6 +132,11 @@ impl OutputSharedState {
 }
 
 pub fn list_output_devices() -> Vec<String> {
+    // В Termux нет Java-контекста приложения: перечисление устройств через JNI
+    // падает, поэтому на Android всегда системный выход.
+    if cfg!(target_os = "android") {
+        return Vec::new();
+    }
     let host = cpal::default_host();
     let Ok(devs) = host.output_devices() else {
         return Vec::new();
@@ -153,6 +158,7 @@ impl SharedOutput {
         shared: Arc<OutputSharedState>,
     ) -> Result<Self, String> {
         let host = cpal::default_host();
+        let name = name.filter(|_| !cfg!(target_os = "android"));
         let device = if let Some(target) = name {
             host.output_devices().ok().and_then(|mut iter| {
                 iter.find(|d| {

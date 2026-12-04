@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# mus-term installer for Linux (Arch, Debian/Ubuntu, Fedora and others) and macOS
+# mus-term installer for Linux (Arch, Debian/Ubuntu, Fedora and others), macOS and Android (Termux)
 # Usage: curl -fsSL https://raw.githubusercontent.com/uncelsem/mus-term/main/install.sh | sh
 
 set -eu
@@ -11,7 +11,23 @@ BIN_PATH="${BIN_DIR}/music"
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
+# Termux on Android reports Linux: the Android build plays through AAudio and
+# goes straight into Termux's own bin folder, which is already in PATH.
+if [ "$(uname -o 2>/dev/null)" = "Android" ] || [ -n "${TERMUX_VERSION:-}" ]; then
+    OS="Android"
+    case "$ARCH" in
+        aarch64|arm64) ASSET="music-android-aarch64" ;;
+        *)
+            echo "Only 64-bit ARM phones are supported on Android (found: $ARCH)." >&2
+            exit 1
+            ;;
+    esac
+    BIN_DIR="${PREFIX:-/data/data/com.termux/files/usr}/bin"
+    BIN_PATH="${BIN_DIR}/music"
+fi
 case "$OS" in
+    Android)
+        ;;
     Darwin)
         # One universal binary runs on both Apple Silicon and Intel Macs.
         ASSET="music-macos-universal"
@@ -23,7 +39,7 @@ case "$OS" in
         exit 1
         ;;
 esac
-[ "$OS" = "Darwin" ] || case "$ARCH" in
+[ "$OS" = "Darwin" ] || [ "$OS" = "Android" ] || case "$ARCH" in
     x86_64|amd64)
         ASSET="music-linux-x86_64"
         ;;
@@ -131,6 +147,11 @@ trap - EXIT
 
 echo ""
 echo "Done! mus-term installed to: ${BIN_PATH}"
+if [ "$OS" = "Android" ]; then
+    echo "To play music from the phone, allow storage access once: termux-setup-storage"
+    echo "Then run: music ~/storage/music"
+    exit 0
+fi
 
 case ":${PATH}:" in
     *":${BIN_DIR}:"*)

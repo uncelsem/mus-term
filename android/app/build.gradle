@@ -1,0 +1,42 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'io.github.uncelsem.musterm'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'io.github.uncelsem.musterm'
+        minSdk 26
+        targetSdk 34
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger())
+        versionName(System.getenv('MUS_TERM_VERSION') ?: '0.4.0')
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    signingConfigs {
+        // Постоянный ключ из секретов репозитория: тогда обновления ставятся поверх.
+        release {
+            def store = System.getenv('ANDROID_KEYSTORE_PATH')
+            if (store) {
+                storeFile file(store)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv('ANDROID_KEYSTORE_PATH') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    // Плеер лежит в APK как libmusic.so: из папки библиотек Android разрешает запуск.
+    packaging { jniLibs { useLegacyPackaging true } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    implementation project(':terminal-view')
+}

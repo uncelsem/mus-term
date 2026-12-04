@@ -111,6 +111,57 @@ jobs:
           name: music-windows-x86_64
           path: release-assets/music.exe
 
+  build-android:
+    name: Android (Termux + APK, arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - name: Build the player with the Android NDK
+        run: |
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
+          cargo build --release --locked --target aarch64-linux-android
+          mkdir -p release-assets android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/mus-term release-assets/music-android-aarch64
+          cp target/aarch64-linux-android/release/mus-term android/app/src/main/jniLibs/arm64-v8a/libmusic.so
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build the APK
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          fi
+          export MUS_TERM_VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' ../Cargo.toml | head -n 1)"
+          gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../release-assets/mus-term.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-android
+          path: |
+            release-assets/music-android-aarch64
+            release-assets/mus-term.apk
+
   release:
     name: Publish GitHub Release
     # Every push to main (and every v* tag) publishes a release, so the install
@@ -124,7 +175,7 @@ jobs:
       && needs.build-linux-x64.result == 'success'
       && needs.build-linux-arm64.result == 'success'
       && needs.build-windows-x64.result == 'success'
-    needs: [build-linux-x64, build-linux-arm64, build-macos, build-windows-x64]
+    needs: [build-linux-x64, build-linux-arm64, build-macos, build-windows-x64, build-android]
     runs-on: ubuntu-latest
     concurrency:
       group: release
@@ -166,3 +217,5 @@ jobs:
             artifacts/music-linux-aarch64
             artifacts/music-macos-universal
             artifacts/music.exe
+            artifacts/music-android-aarch64
+            artifacts/mus-term.apk
