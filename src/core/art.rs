@@ -588,6 +588,11 @@ impl CoverRenderer {
         )
     }
 
+    /// Обложка ещё крутится, разгоняется, тормозит или собирается частицами.
+    pub fn is_animating(&self) -> bool {
+        self.angular_vel.abs() > 0.001 || self.transition_t < 1.0
+    }
+
     pub fn update(&mut self, dt_secs: f32, is_playing: bool, mode: CoverMode) {
         let target_vel = if !is_playing {
             0.0

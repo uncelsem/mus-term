@@ -425,16 +425,24 @@ fn draw_radio_list(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_stateful_widget(List::new(items), area, &mut state);
 }
 
-pub fn heart_glyph(heart: Heart) -> (&'static str, Style) {
+/// Сердечко: ♥ / … / ♡, а в простом наборе значков * / . / o.
+pub fn heart_glyph(heart: Heart, icons: crate::core::types::IconSet) -> (&'static str, Style) {
+    let ascii = icons == crate::core::types::IconSet::Ascii;
     match heart {
         Heart::Saved => (
-            "♥",
+            if ascii { "*" } else { "♥" },
             Style::default()
                 .fg(theme::HEART)
                 .add_modifier(Modifier::BOLD),
         ),
-        Heart::Saving => ("…", Style::default().fg(Color::Yellow)),
-        Heart::Empty => ("♡", Style::default().fg(theme::DIM)),
+        Heart::Saving => (
+            if ascii { "." } else { "…" },
+            Style::default().fg(Color::Yellow),
+        ),
+        Heart::Empty => (
+            if ascii { "o" } else { "♡" },
+            Style::default().fg(theme::DIM),
+        ),
     }
 }
 
