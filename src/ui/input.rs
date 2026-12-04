@@ -263,6 +263,10 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 app.next_track();
             } else if app.active_tab == SourceTab::YouTube && app.view_mode == PlayerView::Split {
                 app.ytm_move_grid(1, 0);
+            } else if app.active_tab == SourceTab::SoundCloud && app.view_mode == PlayerView::Split
+            {
+                app.hitboxes.invalidate();
+                app.soundcloud_move(1);
             } else {
                 app.seek_relative_ms(10_000);
             }
@@ -272,6 +276,10 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 app.prev_track();
             } else if app.active_tab == SourceTab::YouTube && app.view_mode == PlayerView::Split {
                 app.ytm_move_grid(-1, 0);
+            } else if app.active_tab == SourceTab::SoundCloud && app.view_mode == PlayerView::Split
+            {
+                app.hitboxes.invalidate();
+                app.soundcloud_move(-1);
             } else {
                 app.seek_relative_ms(-10_000);
             }
@@ -354,6 +362,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
         match target.action {
             HitAction::Volume => app.adjust_volume(-0.05 * scroll as f32),
             HitAction::TrackList => app.move_active_list(scroll * 3),
+            HitAction::ScCard(_) | HitAction::ScHeart(_) => app.move_active_list(scroll),
             HitAction::YtmCard(..) => app.ytm_move_grid(0, scroll),
             _ => {}
         }
@@ -411,6 +420,10 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             }
             HitAction::Sort => app.cycle_sort(false),
             HitAction::ScHeart(index) => app.heart_soundcloud_row(index),
+            HitAction::ScCard(index) => {
+                app.soundcloud.selected = index;
+                app.soundcloud_play_selected();
+            }
             HitAction::ScCurrentHeart => app.heart_current_soundcloud(),
             HitAction::TrackList => app.click_active_list_row(usize::from(point.y - target.rect.y)),
             HitAction::Volume if app.showing_ytm() => {

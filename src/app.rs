@@ -1000,7 +1000,9 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.move_selection(delta),
             SourceTab::YouTube => self.ytm_move_grid(0, delta),
-            SourceTab::SoundCloud => self.soundcloud_move(delta),
+            SourceTab::SoundCloud => {
+                self.soundcloud_move(delta.saturating_mul(self.soundcloud.columns.max(1) as isize))
+            }
             SourceTab::Radio => {
                 if !self.radio_stations.is_empty() {
                     let max_i = self.radio_stations.len() - 1;
