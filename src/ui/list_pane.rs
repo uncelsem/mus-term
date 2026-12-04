@@ -1,5 +1,6 @@
 use crate::app::App;
 use crate::app::local::{EntryStatus, LocalLocation, LocalRowKey, LocalView};
+use crate::app::soundcloud::Heart;
 use crate::core::types::{SourceTab, format_time_ms};
 use crate::ui::hitboxes::HitAction;
 use crate::ui::icons::fit_cells;
@@ -36,6 +37,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         SourceTab::Local => draw_local(frame, app, chunks[2]),
         SourceTab::YouTube => unreachable!(),
         SourceTab::Radio => draw_radio_list(frame, app, chunks[2]),
+        SourceTab::SoundCloud => draw_soundcloud_list(frame, app, chunks[2]),
     }
 }
 
@@ -48,6 +50,7 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
         ),
         SourceTab::YouTube => unreachable!(),
         SourceTab::Radio => "enter: играть · b: ★".to_string(),
+        SourceTab::SoundCloud => "enter: играть · l: ♥".to_string(),
     };
     let right_w = right_hint.width() as u16 + 1;
 
@@ -65,6 +68,7 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
         SourceTab::Local => "/ поиск в списке...",
         SourceTab::YouTube => "/ поиск youtube или ссылка + enter...",
         SourceTab::Radio => "/ поиск радио (жанр / url) + enter...",
+        SourceTab::SoundCloud => "/ поиск soundcloud или ссылка + enter...",
     };
 
     let field = app.search_field();
@@ -435,6 +439,118 @@ fn draw_radio_list(frame: &mut Frame, app: &mut App, area: Rect) {
         ..area
     };
     app.hitboxes.add(hit_area, HitAction::TrackList);
+    let mut state = ListState::default();
+    frame.render_stateful_widget(List::new(items), area, &mut state);
+}
+
+pub fn heart_glyph(heart: Heart) -> (&'static str, Style) {
+    match heart {
+        Heart::Saved => (
+            "♥",
+            Style::default()
+                .fg(Color::Rgb(240, 84, 110))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Heart::Saving => ("…", Style::default().fg(Color::Yellow)),
+        Heart::Empty => ("♡", Style::default().fg(Color::Rgb(120, 128, 146))),
+    }
+}
+
+fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, area: Rect) {
+    let state = &app.soundcloud;
+    if state.tracks.is_empty() {
+        let msg = if state.busy {
+            "ищу на soundcloud…".to_string()
+        } else if let Some(error) = &state.error {
+            error.clone()
+        } else if state.searched {
+            "ничего не найдено".to_string()
+        } else {
+            "нажми / и введи запрос или вставь ссылку soundcloud · ♥ сохраняет трек в библиотеку"
+                .to_string()
+        };
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(""),
+                Line::from(Span::styled(
+                    msg,
+                    Style::default().fg(Color::Rgb(110, 118, 134)),
+                )),
+            ])
+            .wrap(ratatui::widgets::Wrap { trim: true }),
+            area,
+        );
+        return;
+    }
+
+    let visible_h = area.height as usize;
+    let state = &mut app.soundcloud;
+    if visible_h > 0 {
+        if state.selected < state.scroll {
+            state.scroll = state.selected;
+        } else if state.selected >= state.scroll + visible_h {
+            state.scroll = state.selected + 1 - visible_h;
+        }
+    }
+
+    let total_w = area.width as usize;
+    let playing = app.current_soundcloud_track().map(|item| item.id.clone());
+    let state = &app.soundcloud;
+    let items: Vec<ListItem> = state
+        .tracks
+        .iter()
+        .skip(state.scroll)
+        .take(visible_h.max(1))
+        .enumerate()
+        .map(|(off, item)| {
+            let abs = state.scroll + off;
+            let is_sel = abs == state.selected;
+            let is_playing = playing.as_deref() == Some(item.id.as_str());
+            let (heart, heart_style) = heart_glyph(state.heart(&item.id));
+            let marker = if is_playing { "▶ " } else { "  " };
+            let right = item
+                .duration_ms
+                .map(|ms| format!("  {}", format_time_ms(ms)))
+                .unwrap_or_default();
+            let left = format!("{} — {}", item.title, item.artist);
+            let left_budget = total_w.saturating_sub(right.width() + 4);
+            let truncated = truncate_width(&left, left_budget);
+            let pad = left_budget.saturating_sub(truncated.width());
+
+            let bg = if is_sel {
+                Style::default().bg(Color::Rgb(28, 34, 46))
+            } else {
+                Style::default()
+            };
+            let row_style = if is_sel {
+                bg.fg(Color::White).add_modifier(Modifier::BOLD)
+            } else if is_playing {
+                Style::default().fg(Color::Rgb(255, 136, 64))
+            } else {
+                Style::default().fg(Color::Rgb(190, 198, 212))
+            };
+            ListItem::new(Line::from(vec![
+                Span::styled(heart, heart_style.patch(bg)),
+                Span::styled(" ", bg),
+                Span::styled(marker, row_style),
+                Span::styled(truncated, row_style),
+                Span::styled(" ".repeat(pad), row_style),
+                Span::styled(right, bg.fg(Color::Rgb(90, 98, 114))),
+            ]))
+        })
+        .collect();
+
+    let rows = items.len();
+    let hit_area = Rect {
+        height: area.height.min(rows as u16),
+        ..area
+    };
+    app.hitboxes.add(hit_area, HitAction::TrackList);
+    for row in 0..rows.min(usize::from(area.height)) {
+        let heart = Rect::new(area.x, area.y + row as u16, 2.min(area.width), 1);
+        app.hitboxes
+            .add(heart, HitAction::ScHeart(app.soundcloud.scroll + row));
+    }
     let mut state = ListState::default();
     frame.render_stateful_widget(List::new(items), area, &mut state);
 }

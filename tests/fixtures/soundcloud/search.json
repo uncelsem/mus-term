@@ -1,0 +1,38 @@
+{
+  "collection": [
+    {
+      "kind": "track",
+      "id": 1001,
+      "title": "Night Drive",
+      "permalink_url": "https://soundcloud.com/synth-artist/night-drive",
+      "artwork_url": "https://i1.sndcdn.com/artworks-abc-large.jpg",
+      "duration": 30000,
+      "full_duration": 215500,
+      "publisher_metadata": {"artist": "Synth Artist"},
+      "user": {"username": "synthuser", "avatar_url": "https://i1.sndcdn.com/avatars-s-large.jpg"}
+    },
+    {
+      "kind": "track",
+      "id": 1002,
+      "title": "Rain Loop",
+      "permalink_url": "https://soundcloud.com/rain-maker/rain-loop",
+      "artwork_url": null,
+      "duration": 60000,
+      "publisher_metadata": null,
+      "user": {"username": "Rain Maker", "avatar_url": "https://i1.sndcdn.com/avatars-x-large.jpg"}
+    },
+    {
+      "kind": "playlist",
+      "id": 2001,
+      "title": "A playlist",
+      "permalink_url": "https://soundcloud.com/someone/sets/my-playlist"
+    },
+    {
+      "kind": "track",
+      "id": 3001,
+      "title": "Foreign",
+      "permalink_url": "https://example.com/not-soundcloud"
+    }
+  ],
+  "next_href": null
+}

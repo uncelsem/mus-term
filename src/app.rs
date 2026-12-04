@@ -1,9 +1,11 @@
 pub mod local;
+pub mod soundcloud;
 mod transport;
 pub mod ytm;
 pub mod ytm_account;
 
 use self::local::{LocalRow, LocalState};
+use self::soundcloud::ScState;
 use self::transport::Transport;
 use self::ytm::YtmState;
 use crate::config::{
@@ -17,6 +19,7 @@ use crate::core::fft::AudioAnalyzer;
 use crate::core::library::{LibraryEvent, index::deduplicate_roots};
 use crate::core::lyrics::{LyricsLoaded, LyricsRequest, LyricsState, spawn_lyrics_worker};
 use crate::core::queue::{QueueSource, QueueState};
+use crate::core::stream::soundcloud::{ScRequest, ScResponse};
 use crate::core::stream::youtube::{
     ResolveRequest, ResolveResponse, StreamRequest, StreamResult, find_js_runtime, find_yt_dlp,
     spawn_resolver, spawn_stream_worker,
@@ -74,7 +77,7 @@ pub struct App {
     pub loaded_lyrics_track: Option<TrackId>,
     pub lyrics_scroll: usize,
     pub view_mode: PlayerView,
-    tab_views: [PlayerView; 3],
+    tab_views: [PlayerView; 4],
     pub zen_hands: bool,
 
     pub library_rx: Receiver<LibraryEvent>,
@@ -94,6 +97,9 @@ pub struct App {
     pub queue: QueueState,
     transport: Transport,
     pub ytm: YtmState,
+    pub soundcloud: ScState,
+    sc_tx: Sender<ScRequest>,
+    sc_rx: Receiver<ScResponse>,
     catalog_tx: Sender<CatalogRequest>,
     catalog_rx: Receiver<CatalogResponse>,
     resolve_tx: Sender<ResolveRequest>,
@@ -172,6 +178,7 @@ impl App {
         let (lyrics_req_tx, lyrics_res_rx) = spawn_lyrics_worker();
         let (stream_req_tx, stream_res_rx) = spawn_stream_worker();
         let (catalog_tx, catalog_rx) = crate::core::ytm::worker::spawn();
+        let (sc_tx, sc_rx) = crate::core::stream::soundcloud::spawn_worker();
         let (resolve_results, resolve_rx) = crossbeam_channel::bounded(16);
         let resolve_tx = spawn_resolver("ytm-resolve", resolve_results.clone());
         let prefetch_tx = spawn_resolver("ytm-prefetch", resolve_results);
@@ -194,7 +201,7 @@ impl App {
             loaded_lyrics_track: None,
             lyrics_scroll: 0,
             view_mode: PlayerView::Split,
-            tab_views: [PlayerView::Split; 3],
+            tab_views: [PlayerView::Split; 4],
             library_rx: crossbeam_channel::never(),
             scan_cancel: Arc::new(AtomicBool::new(false)),
             scanning: false,
@@ -210,6 +217,9 @@ impl App {
             queue: QueueState::default(),
             transport: Transport::default(),
             ytm: YtmState::default(),
+            soundcloud: ScState::default(),
+            sc_tx,
+            sc_rx,
             catalog_tx,
             catalog_rx,
             resolve_tx,
@@ -257,6 +267,7 @@ impl App {
         app.catalog_tx = crossbeam_channel::bounded(1).0;
         app.resolve_tx = crossbeam_channel::bounded(1).0;
         app.prefetch_tx = crossbeam_channel::bounded(1).0;
+        app.sc_tx = crossbeam_channel::bounded(1).0;
         (app, commands, events)
     }
 
@@ -319,6 +330,9 @@ impl App {
         }
         while let Ok(response) = self.resolve_rx.try_recv() {
             self.handle_resolve(response);
+        }
+        while let Ok(response) = self.sc_rx.try_recv() {
+            self.handle_soundcloud(response);
         }
 
         // Downloads, helper installation and station discovery run on the auxiliary lane.
@@ -712,6 +726,7 @@ impl App {
             SourceTab::Local => self.local.search(),
             SourceTab::YouTube => &self.ytm.search,
             SourceTab::Radio => &self.radio_search,
+            SourceTab::SoundCloud => &self.soundcloud.search,
         }
     }
 
@@ -720,6 +735,7 @@ impl App {
             SourceTab::Local => self.local.search_mut(),
             SourceTab::YouTube => &mut self.ytm.search,
             SourceTab::Radio => &mut self.radio_search,
+            SourceTab::SoundCloud => &mut self.soundcloud.search,
         }
     }
 
@@ -750,6 +766,7 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.play_selected(),
             SourceTab::YouTube => self.submit_ytm_search(),
+            SourceTab::SoundCloud => self.submit_soundcloud_search(),
             SourceTab::Radio => {
                 let q = self.search_field().as_str().trim().to_string();
                 self.radio_busy = true;
@@ -764,6 +781,7 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.play_selected(),
             SourceTab::YouTube => self.ytm_activate(),
+            SourceTab::SoundCloud => self.soundcloud_play_selected(),
             SourceTab::Radio => {
                 if let Some(st) = self.radio_stations.get(self.radio_selected).cloned() {
                     let tid = hash_str(&format!("radio:{}", st.uuid));
@@ -982,6 +1000,7 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.move_selection(delta),
             SourceTab::YouTube => self.ytm_move_grid(0, delta),
+            SourceTab::SoundCloud => self.soundcloud_move(delta),
             SourceTab::Radio => {
                 if !self.radio_stations.is_empty() {
                     let max_i = self.radio_stations.len() - 1;
@@ -1002,6 +1021,13 @@ impl App {
                 }
             }
             SourceTab::YouTube => {}
+            SourceTab::SoundCloud => {
+                let idx = self.soundcloud.scroll + row;
+                if idx < self.soundcloud.tracks.len() {
+                    self.soundcloud.selected = idx;
+                    self.soundcloud_play_selected();
+                }
+            }
             SourceTab::Radio => {
                 let idx = self.radio_scroll + row;
                 if idx < self.radio_stations.len() {

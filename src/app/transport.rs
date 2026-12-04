@@ -3,6 +3,7 @@ use crate::core::queue::{
     QueueEntry, QueueEntryId, QueueSource, QueueTransition, RadioContinuation, ResolveKey,
 };
 use crate::core::stream::http_source::EXPIRED_URL;
+use crate::core::stream::soundcloud;
 use crate::core::stream::youtube::{
     ResolveRequest, ResolveResponse, ResolvedSource, cached_resolved, invalidate_resolved,
 };
@@ -30,11 +31,9 @@ pub(super) struct Transport {
 
 impl App {
     pub(super) fn discard_ytm_playback(&mut self) {
-        if self
-            .queue
-            .current()
-            .is_some_and(|entry| matches!(entry.source, QueueSource::Ytm(_)))
-        {
+        if self.queue.current().is_some_and(|entry| {
+            matches!(&entry.source, QueueSource::Ytm(item) if !soundcloud::is_soundcloud(item))
+        }) {
             self.revoke_prime();
             self.queue.replace(Vec::new(), 0, false);
             self.queue.is_mix = false;
@@ -159,7 +158,12 @@ impl App {
                 self.open_resolved(entry, resolved, intent);
                 return;
             }
-            self.set_status(format!("Загрузка потока: {}…", item.title));
+            let lane = if soundcloud::is_soundcloud(item) {
+                "Загрузка с SoundCloud"
+            } else {
+                "Загрузка потока"
+            };
+            self.set_status(format!("{lane}: {}…", item.title));
         }
         let key = self.resolve_key(entry.id);
         self.transport.active_open = None;
@@ -187,7 +191,17 @@ impl App {
         } = resolved;
         let container = match &source {
             TrackSource::HttpVod { ext, .. } => ext.clone(),
-            _ => String::new(),
+            TrackSource::Local(path) => path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+            TrackSource::LiveStream { .. } => String::new(),
+        };
+        let album = if soundcloud::is_soundcloud(&item) {
+            "SoundCloud"
+        } else {
+            "YouTube Music"
         };
         let meta = TrackMeta {
             id: entry.track_id,
@@ -195,7 +209,7 @@ impl App {
             file_name: item.title.clone(),
             title: item.title,
             artist: item.artist,
-            album: "YouTube Music".into(),
+            album: album.into(),
             album_artist: None,
             track_number: None,
             disc_number: None,

@@ -1,8 +1,9 @@
 use crate::app::App;
+use crate::core::queue::ytm_track_id;
 use crate::core::types::{RepeatMode, TransportState, format_time_ms};
-use crate::ui::cover_pane;
 use crate::ui::hitboxes::HitAction;
 use crate::ui::icons::{ControlIcons, cells};
+use crate::ui::{cover_pane, list_pane};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -38,11 +39,20 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     draw_progress(frame, app, chunks[10]);
 }
 
-fn draw_track_info(frame: &mut Frame, app: &App, artist_area: Rect, title_area: Rect) {
+fn draw_track_info(frame: &mut Frame, app: &mut App, artist_area: Rect, title_area: Rect) {
     let (artist, title, badge) = match app.current_track() {
-        Some(t) => (t.artist.as_str(), t.title.as_str(), t.quality_badge()),
-        None => ("ничего не играет", "выбери трек справа", String::new()),
+        Some(t) => (t.artist.clone(), t.title.clone(), t.quality_badge()),
+        None => (
+            "ничего не играет".to_string(),
+            "выбери трек справа".to_string(),
+            String::new(),
+        ),
     };
+    let playing = app.current_track().map(|track| track.id);
+    let heart = app
+        .current_soundcloud_track()
+        .filter(|item| playing == Some(ytm_track_id(&item.id)))
+        .map(|item| list_pane::heart_glyph(app.soundcloud.heart(&item.id)));
 
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -66,10 +76,26 @@ fn draw_track_info(frame: &mut Frame, app: &App, artist_area: Rect, title_area: 
             Style::default().fg(Color::Rgb(110, 130, 155)),
         ));
     }
-    frame.render_widget(
-        Paragraph::new(Line::from(spans)).alignment(Alignment::Center),
-        title_area,
-    );
+    let Some((glyph, heart_style)) = heart else {
+        frame.render_widget(
+            Paragraph::new(Line::from(spans)).alignment(Alignment::Center),
+            title_area,
+        );
+        return;
+    };
+    // Сердечко перед названием сохраняет играющий трек SoundCloud в библиотеку.
+    let content = 2 + spans.iter().map(|span| span.width()).sum::<usize>();
+    let free = usize::from(title_area.width).saturating_sub(content);
+    let x = title_area.x + (free / 2) as u16;
+    let heart_rect = Rect::new(x, title_area.y, 2, 1).intersection(title_area);
+    app.hitboxes.add(heart_rect, HitAction::ScCurrentHeart);
+    frame.render_widget(Paragraph::new(Span::styled(glyph, heart_style)), heart_rect);
+    let rest = Rect {
+        x: heart_rect.right(),
+        width: title_area.right().saturating_sub(heart_rect.right()),
+        ..title_area
+    };
+    frame.render_widget(Paragraph::new(Line::from(spans)), rest);
 }
 
 fn draw_controls(frame: &mut Frame, app: &mut App, btn_area: Rect, aux_area: Rect) {
