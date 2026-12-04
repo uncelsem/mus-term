@@ -279,8 +279,22 @@ fn write_tags(path: &Path, item: &YtTrackItem) {
     apply_tags(path, item, cover);
 }
 
+/// Открывает файл для тегов, определяя формат по содержимому: имя может быть временным (`.part`).
+fn open_tagged(path: &Path) -> Option<lofty::file::TaggedFile> {
+    Probe::open(path).ok()?.guess_file_type().ok()?.read().ok()
+}
+
+/// Есть ли у сохранённого файла название и обложка.
+fn has_tags(path: &Path) -> bool {
+    open_tagged(path).is_some_and(|tagged| {
+        tagged
+            .primary_tag()
+            .is_some_and(|tag| tag.title().is_some() && !tag.pictures().is_empty())
+    })
+}
+
 fn apply_tags(path: &Path, item: &YtTrackItem, cover: Option<Vec<u8>>) {
-    let Ok(mut tagged) = Probe::open(path).and_then(|probe| probe.read()) else {
+    let Some(mut tagged) = open_tagged(path) else {
         return;
     };
     if tagged.primary_tag().is_none() {
@@ -447,7 +461,13 @@ fn save_with(
 ) -> Result<PathBuf, String> {
     // WebM из ранних версий без тегов и длительности: такой файл заменяется на M4A.
     let outdated = match saved_path(folder, item) {
-        Some(path) if !is_untaggable(&path) => return Ok(path),
+        Some(path) if !is_untaggable(&path) => {
+            // Файл из ранней версии без тегов: дописываем название и обложку на месте.
+            if !has_tags(&path) {
+                write_tags(&path, item);
+            }
+            return Ok(path);
+        }
         other => other,
     };
     let source = resolve(item)?.source;
@@ -867,6 +887,34 @@ pub(crate) mod tests {
         assert_eq!(saved_path(&folder, &item), Some(saved.clone()));
         let again = save_with(&item, &folder, |_| Err("M4A уже сохранён".into())).unwrap();
         assert_eq!(again, saved);
+    }
+
+    fn png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::RgbImage::new(2, 2)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn tags_are_written_whatever_the_temporary_file_is_called() {
+        let fixture = TestLibrary::new();
+        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
+        let part = fixture.file(".Artist - Song.wav.part", wav);
+        assert!(!has_tags(&part));
+        apply_tags(&part, &track("1", "Song"), Some(png()));
+        assert!(
+            has_tags(&part),
+            "формат определяется по содержимому, а не по .part"
+        );
+        let tagged = open_tagged(&part).unwrap();
+        let tag = tagged.primary_tag().unwrap();
+        assert_eq!(tag.title().as_deref(), Some("Song"));
+        assert_eq!(tag.artist().as_deref(), Some("Artist"));
     }
 
     #[test]

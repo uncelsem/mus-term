@@ -194,13 +194,14 @@ impl App {
 
     /// Сердечко сохраняет трек файлом в папку «SoundCloud» или «YouTube Music» библиотеки.
     pub fn save_soundcloud_track(&mut self, item: YtTrackItem) {
-        if let Some(path) = self.soundcloud.saved.get(&item.id) {
-            // WebM без тегов и обложки сердечко пересохраняет в M4A.
-            if path.is_file() && !soundcloud::is_untaggable(path) {
-                let message = format!("Уже в библиотеке: {}", path.display());
-                self.set_status(message);
-                return;
-            }
+        // Уже сохранённый файл тоже идёт в фоновый поток: там дописываются недостающие
+        // теги и обложка, а WebM пересохраняется в M4A.
+        if self
+            .soundcloud
+            .saved
+            .get(&item.id)
+            .is_some_and(|path| !path.is_file())
+        {
             self.soundcloud.saved.remove(&item.id);
         }
         if self.soundcloud.saving.contains(&item.id) {
@@ -429,15 +430,14 @@ mod tests {
             app.scanning,
             "сохранённый трек появляется в локальной библиотеке"
         );
+        // Повторное сердечко проверяет файл: фоновый поток допишет теги, если их нет.
         app.heart_soundcloud();
-        assert!(requests.try_recv().is_err());
-        assert!(
-            app.status_msg
-                .as_ref()
-                .unwrap()
-                .0
-                .contains("Уже в библиотеке")
-        );
+        assert!(matches!(requests.try_recv(), Ok(ScRequest::Save { .. })));
+        assert_eq!(app.soundcloud.heart(&item.id), Heart::Saving);
+        app.handle_soundcloud(ScResponse::Saved {
+            item: item.clone(),
+            result: Ok(path.clone()),
+        });
 
         std::fs::remove_file(&path).unwrap();
         app.heart_soundcloud();

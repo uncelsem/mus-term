@@ -583,6 +583,8 @@ fn inspect_cached(
             && duration_ms.is_none_or(|probed| full > probed)
         {
             duration_ms = Some(full);
+            // Заголовок описывает только первый фрагмент, поэтому и битрейт из него неверный.
+            bitrate_kbps = u32::try_from(file_size * 8 / full.max(1)).ok();
         }
 
         if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
