@@ -58,6 +58,37 @@ jobs:
           name: music-linux-aarch64
           path: release-assets/music-linux-aarch64
 
+  build-macos:
+    name: macOS (Apple Silicon + Intel)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Run tests
+        run: cargo test --locked
+      - name: Build release binaries
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+      - name: Prepare universal binary
+        run: |
+          mkdir -p release-assets
+          lipo -create \
+            target/aarch64-apple-darwin/release/mus-term \
+            target/x86_64-apple-darwin/release/mus-term \
+            -output release-assets/music-macos-universal
+          # Apple Silicon refuses to run unsigned code; an ad-hoc signature is enough.
+          codesign --force --sign - release-assets/music-macos-universal
+          lipo -info release-assets/music-macos-universal
+          chmod +x release-assets/music-macos-universal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-macos-universal
+          path: release-assets/music-macos-universal
+
   build-windows-x64:
     name: Windows (x86_64)
     runs-on: windows-latest
@@ -84,7 +115,7 @@ jobs:
     # Every push to main (and every v* tag) publishes a release, so the install
     # scripts always download the newest build from releases/latest.
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    needs: [build-linux-x64, build-linux-arm64, build-windows-x64]
+    needs: [build-linux-x64, build-linux-arm64, build-macos, build-windows-x64]
     runs-on: ubuntu-latest
     concurrency:
       group: release
@@ -123,4 +154,5 @@ jobs:
           files: |
             artifacts/music-linux-x86_64
             artifacts/music-linux-aarch64
+            artifacts/music-macos-universal
             artifacts/music.exe

@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# mus-term installer for Linux (Arch, Debian/Ubuntu, Fedora and others)
+# mus-term installer for Linux (Arch, Debian/Ubuntu, Fedora and others) and macOS
 # Usage: curl -fsSL https://raw.githubusercontent.com/uncelsem/mus-term/main/install.sh | sh
 
 set -eu
@@ -9,8 +9,21 @@ REPO="mus-term"
 BIN_DIR="${HOME}/.local/bin"
 BIN_PATH="${BIN_DIR}/music"
 
+OS="$(uname -s)"
 ARCH="$(uname -m)"
-case "$ARCH" in
+case "$OS" in
+    Darwin)
+        # One universal binary runs on both Apple Silicon and Intel Macs.
+        ASSET="music-macos-universal"
+        ;;
+    Linux)
+        ;;
+    *)
+        echo "Unsupported system: $OS. Build from source: cargo build --release --locked" >&2
+        exit 1
+        ;;
+esac
+[ "$OS" = "Darwin" ] || case "$ARCH" in
     x86_64|amd64)
         ASSET="music-linux-x86_64"
         ;;
@@ -63,8 +76,9 @@ install_alsa() {
     fi
 }
 
-echo "Installing mus-term (${ARCH})..."
-if ! has_alsa; then
+echo "Installing mus-term (${OS} ${ARCH})..."
+# macOS plays through CoreAudio; Linux needs the ALSA library.
+if [ "$OS" = "Linux" ] && ! has_alsa; then
     install_alsa || {
         echo "Warning: could not install the ALSA library (libasound.so.2)." >&2
         echo "Install it with your package manager: alsa-lib (Arch) or libasound2 (Debian)." >&2
@@ -84,6 +98,9 @@ else
 fi
 
 chmod +x "$TMP_FILE"
+if [ "$OS" = "Darwin" ]; then
+    xattr -d com.apple.quarantine "$TMP_FILE" 2>/dev/null || true
+fi
 mv -f "$TMP_FILE" "$BIN_PATH"
 trap - EXIT
 
@@ -96,6 +113,10 @@ case ":${PATH}:" in
         ;;
     *)
         LINE='export PATH="$HOME/.local/bin:$PATH"'
+        # zsh is the default shell on macOS: create ~/.zshrc there if it is missing.
+        if [ "$OS" = "Darwin" ] && [ ! -f "$HOME/.zshrc" ]; then
+            touch "$HOME/.zshrc"
+        fi
         for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
             if [ -f "$rc" ] && ! grep -qs '.local/bin' "$rc"; then
                 printf '\n# Added by mus-term installer\n%s\n' "$LINE" >> "$rc"
