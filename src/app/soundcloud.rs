@@ -27,6 +27,8 @@ pub struct ScState {
     /// Заголовок над сеткой: «Популярное на SoundCloud» или текст запроса.
     pub title: String,
     popular_requested: bool,
+    /// Недоступные треки, пропущенные подряд при игре очереди.
+    pub(crate) skips: usize,
     /// Колонок в сетке при последней отрисовке: стрелки ↑/↓ двигают на ряд.
     pub columns: usize,
     pub thumbnails: ThumbnailLoader,
@@ -326,6 +328,56 @@ mod tests {
         let playing = app.stream_now_playing.as_ref().unwrap();
         assert_eq!(playing.album, "SoundCloud");
         assert_eq!(playing.container, "mp3");
+    }
+
+    #[test]
+    fn unavailable_tracks_are_skipped_but_not_forever() {
+        use crate::core::stream::youtube::ResolveResponse;
+        let (mut app, _, _) = App::for_test(AppConfig::default());
+        let (resolve_tx, resolves) = bounded(8);
+        app.resolve_tx = resolve_tx;
+        let items: Vec<_> = (0..8).map(|i| track(&i.to_string(), "X")).collect();
+        app.start_queue(
+            items
+                .iter()
+                .map(|item| (ytm_track_id(&item.id), QueueSource::Ytm(item.clone())))
+                .collect(),
+            0,
+            true,
+            None,
+            false,
+        );
+        let mut fail = |app: &mut App| {
+            let request = resolves.try_recv().unwrap();
+            let id = request.item.id.clone();
+            app.handle_resolve(ResolveResponse {
+                key: request.key,
+                result: Err("SoundCloud отдаёт этот трек только в зашифрованном виде".into()),
+            });
+            id
+        };
+        for expected in 0..5 {
+            assert_eq!(fail(&mut app), format!("sc:{expected}"));
+            assert!(
+                app.status_msg
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .contains("Включаю следующий")
+            );
+        }
+        assert_eq!(fail(&mut app), "sc:5");
+        assert!(
+            resolves.try_recv().is_err(),
+            "после 5 пропусков подряд плеер останавливается"
+        );
+        assert!(
+            app.ytm
+                .playback_error
+                .as_deref()
+                .unwrap()
+                .contains("зашифрованном")
+        );
     }
 
     #[test]

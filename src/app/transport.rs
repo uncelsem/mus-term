@@ -11,6 +11,8 @@ use crate::core::types::*;
 use std::time::{Duration, Instant};
 
 const PREFETCH_TTL: Duration = Duration::from_secs(120);
+/// Сколько недоступных треков SoundCloud подряд пропускать, прежде чем остановиться.
+const MAX_SOUNDCLOUD_SKIPS: usize = 5;
 
 #[derive(Clone, Copy)]
 struct OpenIntent {
@@ -253,7 +255,7 @@ impl App {
             self.transport.resolving = None;
             match response.result {
                 Ok(resolved) => self.open_resolved(&entry, resolved, intent),
-                Err(message) => self.playback_error(&message),
+                Err(message) => self.skip_or_report(&entry, &message),
             }
         } else if self.transport.prefetch == Some(key) {
             self.transport.prefetch = None;
@@ -267,6 +269,22 @@ impl App {
             {
                 self.transport.prefetched = Some((key, resolved, Instant::now()));
             }
+        }
+    }
+
+    /// Недоступный трек SoundCloud пропускается, чтобы очередь играла дальше.
+    fn skip_or_report(&mut self, entry: &QueueEntry, message: &str) {
+        let skippable = matches!(&entry.source, QueueSource::Ytm(item) if soundcloud::is_soundcloud(item))
+            && self.soundcloud.skips < MAX_SOUNDCLOUD_SKIPS
+            && self.queue.next(self.config.repeat, false).is_some();
+        if skippable {
+            self.soundcloud.skips += 1;
+            self.next_track();
+            // После переключения, иначе причину затрёт «Загрузка…» следующего трека.
+            self.set_status(format!("{message}. Включаю следующий трек"));
+        } else {
+            self.soundcloud.skips = 0;
+            self.playback_error(message);
         }
     }
 
@@ -314,6 +332,7 @@ impl App {
 
     pub(super) fn handle_opened(&mut self, request_id: RequestId) {
         if self.current_audio_request(request_id) {
+            self.soundcloud.skips = 0;
             if let Some(meta) = self.pending_stream_meta.take() {
                 self.stream_now_playing = Some(meta);
             }
