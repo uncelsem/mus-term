@@ -174,15 +174,53 @@ fn draw_controls(frame: &mut Frame, app: &mut App, btn_area: Rect, aux_area: Rec
 
 const AUX_GAP: u16 = 2;
 
-pub fn aux_controls_width(icons: &ControlIcons) -> u16 {
+/// Ширина ползунка громкости в ячейках.
+pub const VOLUME_SLIDER: u16 = 12;
+
+fn aux_base_width(icons: &ControlIcons) -> u16 {
     icons.aux_widths().into_iter().sum::<u16>() + 2 * AUX_GAP
 }
 
+/// Ширина строки с перемешиванием, повтором, громкостью и её ползунком.
+pub fn aux_controls_width(icons: &ControlIcons) -> u16 {
+    aux_base_width(icons) + 1 + VOLUME_SLIDER
+}
+
+/// Полоска громкости: заполненная часть, бегунок и остаток.
+pub fn volume_bar(width: u16, volume: f32) -> Line<'static> {
+    let width = usize::from(width.max(1));
+    let knob = (volume.clamp(0.0, 1.0) * (width - 1) as f32).round() as usize;
+    let accent = Style::default().fg(Color::Cyan);
+    Line::from(vec![
+        Span::styled("━".repeat(knob), accent),
+        Span::styled("●", accent.add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "─".repeat(width - 1 - knob),
+            Style::default().fg(theme::LINE),
+        ),
+    ])
+}
+
+/// Громкость для точки на ползунке: левая ячейка — 0%, правая — 100%.
+pub fn volume_at(rect: Rect, column: u16) -> f32 {
+    let offset = column
+        .saturating_sub(rect.x)
+        .min(rect.width.saturating_sub(1));
+    f32::from(offset) / f32::from(rect.width.saturating_sub(1).max(1))
+}
+
 pub fn draw_aux_controls(frame: &mut Frame, app: &mut App, aux_area: Rect, icons: &ControlIcons) {
-    let aux_total = aux_controls_width(icons);
-    if aux_area.width < aux_total || aux_area.height == 0 {
+    let base = aux_base_width(icons);
+    if aux_area.width < base || aux_area.height == 0 {
         return;
     }
+    // Ползунок появляется, только когда для него хватает места.
+    let slider = aux_area.width >= aux_controls_width(icons);
+    let aux_total = if slider {
+        aux_controls_width(icons)
+    } else {
+        base
+    };
     let vol_pct = (app.config.volume.clamp(0.0, 1.0) * 100.0).round() as u32;
     let [shuf_w, rep_w, vol_w] = icons.aux_widths();
     let aux_pad = aux_area.width.saturating_sub(aux_total) / 2;
@@ -196,6 +234,8 @@ pub fn draw_aux_controls(frame: &mut Frame, app: &mut App, aux_area: Rect, icons
             Constraint::Length(rep_w),
             Constraint::Length(AUX_GAP),
             Constraint::Length(vol_w),
+            Constraint::Length(u16::from(slider)),
+            Constraint::Length(if slider { VOLUME_SLIDER } else { 0 }),
             Constraint::Min(0),
         ])
         .split(aux_area);
@@ -203,6 +243,13 @@ pub fn draw_aux_controls(frame: &mut Frame, app: &mut App, aux_area: Rect, icons
     app.hitboxes.add(aux[1], HitAction::Shuffle);
     app.hitboxes.add(aux[3], HitAction::Repeat);
     app.hitboxes.add(aux[5], HitAction::Volume);
+    if slider {
+        app.hitboxes.add(aux[7], HitAction::VolumeSlider);
+        frame.render_widget(
+            Paragraph::new(volume_bar(aux[7].width, app.config.volume)),
+            aux[7],
+        );
+    }
 
     let dim = Style::default().fg(theme::DIM);
     let active = Style::default()

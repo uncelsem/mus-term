@@ -131,6 +131,8 @@ pub struct App {
 
     pub status_msg: Option<(String, Instant)>,
     pub hitboxes: HitboxRegistry,
+    /// Ползунок громкости, который сейчас тянут мышью.
+    pub volume_drag: Option<ratatui::layout::Rect>,
     pub should_quit: bool,
 
     next_req_id: RequestId,
@@ -248,6 +250,7 @@ impl App {
             stream_now_playing: None,
             status_msg: None,
             hitboxes: HitboxRegistry::default(),
+            volume_drag: None,
             should_quit: false,
             next_req_id: 1,
             #[cfg(test)]
@@ -581,6 +584,18 @@ impl App {
             .saturating_add_signed(delta_ms)
             .min(self.snapshot.duration_ms.unwrap_or(u64::MAX));
         self.seek_to_ms(target);
+    }
+
+    /// Громкость с ползунка; при перетаскивании настройки сохраняются в конце жеста.
+    pub fn set_volume(&mut self, fraction: f32, persist: bool) {
+        let volume = (fraction.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        if volume != self.config.volume {
+            self.config.volume = volume;
+            let _ = self.audio.cmd_tx.send(AudioCommand::SetVolume(volume));
+        }
+        if persist {
+            self.persist_config();
+        }
     }
 
     pub fn adjust_volume(&mut self, delta: f32) {

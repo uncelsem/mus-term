@@ -20,6 +20,7 @@ pub enum HitAction {
     Shuffle,
     Repeat,
     Volume,
+    VolumeSlider,
     CoverMode,
     GlyphMode,
     ToggleZenHands,
