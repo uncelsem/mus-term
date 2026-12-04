@@ -27,6 +27,8 @@ pub(super) struct Transport {
     prefetch: Option<ResolveKey>,
     prefetched: Option<(ResolveKey, ResolvedSource, Instant)>,
     primed: Option<QueueTransition>,
+    /// Трек потока, заранее открытый в движке: показывается после бесшовной смены.
+    primed_meta: Option<TrackMeta>,
     retried: bool,
     pending_seek: Option<RequestId>,
 }
@@ -188,56 +190,57 @@ impl App {
     }
 
     fn open_resolved(&mut self, entry: &QueueEntry, resolved: ResolvedSource, intent: OpenIntent) {
-        let ResolvedSource {
-            item,
-            source,
-            duration_ms,
-        } = resolved;
-        let container = match &source {
-            TrackSource::HttpVod { ext, .. } => ext.clone(),
-            TrackSource::Local(path) => path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or_default()
-                .to_ascii_lowercase(),
-            TrackSource::LiveStream { .. } => String::new(),
-        };
-        let album = if soundcloud::is_soundcloud(&item) {
-            "SoundCloud"
-        } else {
-            "YouTube Music"
-        };
-        if soundcloud::is_soundcloud(&item) && matches!(source, TrackSource::HttpVod { .. }) {
+        if soundcloud::is_soundcloud(&resolved.item)
+            && matches!(resolved.source, TrackSource::HttpVod { .. })
+        {
             self.set_status(format!(
                 "«{}» на SoundCloud защищён, играю с YouTube Music",
-                item.title
+                resolved.item.title
             ));
         }
-        let meta = TrackMeta {
-            id: entry.track_id,
-            source,
-            file_name: item.title.clone(),
-            title: item.title,
-            artist: item.artist,
-            album: album.into(),
-            album_artist: None,
-            track_number: None,
-            disc_number: None,
-            duration_ms,
-            container,
-            codec: String::new(),
-            sample_rate: None,
-            channels: None,
-            bit_depth: None,
-            bitrate_kbps: None,
-            file_size: 0,
-            mtime_secs: 0,
-            first_seen_secs: 0,
-            search_haystack: String::new(),
-        };
+        let meta = stream_meta(entry.track_id, resolved);
         let playable = Playable::from(&meta);
         self.pending_stream_meta = Some(meta);
         self.send_playable(entry, playable, intent);
+    }
+
+    /// Следующий трек SoundCloud уже скачан в кэш: открываем его в движке заранее,
+    /// чтобы смена шла бесшовно или с плавным переходом.
+    fn prime_prefetched(&mut self) {
+        let Some(next) = self.queue.next(self.config.repeat, true) else {
+            return;
+        };
+        let Some((entry_id, track_id)) = self
+            .queue
+            .entry(next)
+            .map(|entry| (entry.id, entry.track_id))
+        else {
+            return;
+        };
+        let Some(resolved) = self
+            .transport
+            .prefetched
+            .as_ref()
+            .filter(|(key, resolved, _)| {
+                key.entry_id == entry_id && matches!(resolved.source, TrackSource::Local(_))
+            })
+            .map(|(_, resolved, _)| resolved.clone())
+        else {
+            return;
+        };
+        if self
+            .transport
+            .primed
+            .is_some_and(|primed| self.queue.transition(next, primed.token) == Some(primed))
+        {
+            return;
+        }
+        let meta = stream_meta(track_id, resolved);
+        let token = self.alloc_req();
+        let transition = self.queue.transition(next, token);
+        self.transport.primed = transition;
+        self.send_prime(Some(Playable::from(&meta)), transition);
+        self.transport.primed_meta = Some(meta);
     }
 
     pub(super) fn handle_resolve(&mut self, response: ResolveResponse) {
@@ -276,6 +279,7 @@ impl App {
                 && let Ok(resolved) = response.result
             {
                 self.transport.prefetched = Some((key, resolved, Instant::now()));
+                self.prime_prefetched();
             }
         }
     }
@@ -428,6 +432,7 @@ impl App {
                                 && resolved.url_is_fresh()
                         })
                 {
+                    self.prime_prefetched();
                     return;
                 }
                 let key = self.resolve_key(id);
@@ -476,6 +481,16 @@ impl App {
         }
         self.queue.move_to(pos);
         self.transport.primed = None;
+        // Трек потока сменился без открытия: показываем его заранее подготовленные данные.
+        if let Some(meta) = self
+            .transport
+            .primed_meta
+            .take()
+            .filter(|meta| meta.id == track_id)
+        {
+            self.transport.prefetched = None;
+            self.stream_now_playing = Some(meta);
+        }
         self.select_track_in_list(track_id);
         true
     }
@@ -638,6 +653,50 @@ impl App {
     }
 }
 
+/// Данные играющего трека потока (SoundCloud или YouTube Music) для плеера и библиотеки.
+fn stream_meta(track_id: TrackId, resolved: ResolvedSource) -> TrackMeta {
+    let ResolvedSource {
+        item,
+        source,
+        duration_ms,
+    } = resolved;
+    let container = match &source {
+        TrackSource::HttpVod { ext, .. } => ext.clone(),
+        TrackSource::Local(path) => path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+        TrackSource::LiveStream { .. } => String::new(),
+    };
+    let album = if soundcloud::is_soundcloud(&item) {
+        "SoundCloud"
+    } else {
+        "YouTube Music"
+    };
+    TrackMeta {
+        id: track_id,
+        source,
+        file_name: item.title.clone(),
+        title: item.title,
+        artist: item.artist,
+        album: album.into(),
+        album_artist: None,
+        track_number: None,
+        disc_number: None,
+        duration_ms,
+        container,
+        codec: String::new(),
+        sample_rate: None,
+        channels: None,
+        bit_depth: None,
+        bitrate_kbps: None,
+        file_size: 0,
+        mtime_secs: 0,
+        first_seen_secs: 0,
+        search_haystack: String::new(),
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

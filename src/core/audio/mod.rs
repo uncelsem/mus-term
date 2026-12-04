@@ -369,6 +369,36 @@ fn reconnect_track(
     Ok((decoder, position))
 }
 
+/// Хвост прежнего трека, который затихает под начало следующего.
+struct Fade {
+    decoder: TrackDecoder,
+    /// Кадров уже смешано.
+    done: usize,
+    /// Кадров во всём переходе.
+    total: usize,
+}
+
+/// Смешивает блок нового трека с хвостом старого: громкость старого уходит по косинусу,
+/// нового растёт по синусу, поэтому суммарная громкость посередине не проседает.
+fn mix_fade(new: &mut PcmBlock, old: &PcmBlock, fade: &mut Fade, channels: usize) {
+    let channels = channels.clamp(1, MAX_CHANNELS);
+    for frame in 0..new.valid_frames {
+        let progress = ((fade.done + frame) as f32 / fade.total.max(1) as f32).min(1.0);
+        let angle = progress * std::f32::consts::FRAC_PI_2;
+        let (fade_in, fade_out) = (angle.sin(), angle.cos());
+        for channel in 0..channels {
+            let index = frame * channels + channel;
+            let tail = if frame < old.valid_frames {
+                old.samples[index]
+            } else {
+                0.0
+            };
+            new.samples[index] = new.samples[index] * fade_in + tail * fade_out;
+        }
+    }
+    fade.done += new.valid_frames;
+}
+
 fn run_control_loop(
     cmd_rx: Receiver<AudioCommand>,
     evt_tx: Sender<AudioEvent>,
@@ -393,6 +423,8 @@ fn run_control_loop(
     let mut playing = false;
     let mut active_track_id: Option<TrackId> = None;
     let mut last_reported_ended_gen: u64 = 0;
+    let mut crossfade = Duration::ZERO;
+    let mut fade: Option<Fade> = None;
 
     let (icy_tx, icy_rx) = bounded::<String>(16);
 
@@ -462,7 +494,13 @@ fn run_control_loop(
                         generation,
                     });
                 }
-                TransitionStatus::Cancelled => pending_transition = None,
+                TransitionStatus::Cancelled => {
+                    pending_transition = None;
+                    // Переход отменили до начала: дальше играет прежний трек.
+                    if let Some(old) = fade.take() {
+                        current = Some(old.decoder);
+                    }
+                }
                 TransitionStatus::Waiting => {}
             }
         }
@@ -476,6 +514,9 @@ fn run_control_loop(
                 }
                 AudioCommand::SetVolume(v) => {
                     pending_vol = Some(v.clamp(0.0, 1.0));
+                }
+                AudioCommand::SetCrossfade(duration) => {
+                    crossfade = duration.min(Duration::from_secs(30));
                 }
                 AudioCommand::Seek {
                     target_ms,
@@ -558,6 +599,7 @@ fn run_control_loop(
                                 .store(generation, Ordering::Release);
                             primed = None;
                             pending_transition = None;
+                            fade = None;
                             let mut restarted_vod = false;
                             if let Some((decoder, position)) = resumed {
                                 let caps = decoder.capabilities();
@@ -651,6 +693,7 @@ fn run_control_loop(
                     }
                 }
                 AudioCommand::Stop => {
+                    fade = None;
                     generation += 1;
                     shared
                         .active_generation
@@ -694,6 +737,7 @@ fn run_control_loop(
                     pending_seek = None;
                     active_request_id = request_id;
                     pending_transition = None;
+                    fade = None;
                     generation += 1;
                     shared
                         .active_generation
@@ -801,6 +845,7 @@ fn run_control_loop(
         {
             pending_transition = None;
             primed = None;
+            fade = None;
             generation += 1;
             shared
                 .active_generation
@@ -848,13 +893,54 @@ fn run_control_loop(
 
         if current.is_some() && pending_transition.is_none() {
             let mut pushed = 0;
+            let channels = usize::from(out_info.channels);
             while prod.vacant_len() > 0 && pushed < 8 {
                 let step = match current.as_mut() {
                     Some(d) => d.next_block(generation),
                     None => break,
                 };
                 match step {
-                    DecodeStep::Block(b) => {
+                    DecodeStep::Block(mut b) => {
+                        // Идёт переход: подмешиваем затихающий хвост прежнего трека.
+                        if let Some(old) = fade.as_mut() {
+                            match old.decoder.next_block(generation) {
+                                DecodeStep::Block(tail) => mix_fade(&mut b, &tail, old, channels),
+                                DecodeStep::Eof | DecodeStep::Error(_) => old.done = old.total,
+                            }
+                            if old.done >= old.total {
+                                fade = None;
+                            }
+                        } else if let Some(duration) = current
+                            .as_ref()
+                            .and_then(|decoder| decoder.capabilities().duration_ms)
+                            .filter(|_| !crossfade.is_zero() && primed.is_some())
+                        {
+                            let crossfade_ms = crossfade.as_millis() as u64;
+                            // Переход начинается, когда до конца трека осталось `crossfade`;
+                            // слишком короткие треки играют целиком.
+                            if duration > crossfade_ms * 2
+                                && b.end_ms.saturating_add(crossfade_ms) >= duration
+                                && let Some((transition, playable, mut next)) = primed.take()
+                                && let DecodeStep::Block(mut first) = next.next_block(generation)
+                                && shared.arm_transition(transition)
+                            {
+                                let remaining_ms = duration.saturating_sub(b.start_ms);
+                                let total = (u128::from(remaining_ms)
+                                    * u128::from(out_info.sample_rate)
+                                    / 1000) as usize;
+                                let mut tail = Fade {
+                                    decoder: current.take().expect("current decoder"),
+                                    done: 0,
+                                    total: total.max(1),
+                                };
+                                mix_fade(&mut first, &b, &mut tail, channels);
+                                first.transition = Some(transition);
+                                let _ = prod.try_push(first);
+                                pending_transition = Some((transition, playable, next));
+                                fade = Some(tail);
+                                break;
+                            }
+                        }
                         if prod.try_push(b).is_err() {
                             break;
                         }
@@ -931,6 +1017,118 @@ fn report_source_error(
 mod tests {
     use super::*;
     use crate::core::fft::{AudioAnalyzer, FFT_SIZE};
+
+    /// Моно WAV 48 кГц нужной длины с постоянным уровнем.
+    fn constant_wav(seconds: usize, level: f32) -> Vec<u8> {
+        let frames = seconds * 48_000;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + frames as u32 * 2).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(48_000u32.to_le_bytes());
+        wav.extend(96_000u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((frames as u32 * 2).to_le_bytes());
+        let sample = ((level * 32767.0) as i16).to_le_bytes();
+        for _ in 0..frames {
+            wav.extend(sample);
+        }
+        wav
+    }
+
+    #[test]
+    fn crossfade_starts_before_the_end_and_blends_the_two_tracks() {
+        use crate::core::library::tests::TestLibrary;
+        use crate::core::queue::{QueueSource, QueueState};
+        let fixture = TestLibrary::new();
+        let first = fixture.file("first.wav", &constant_wav(3, 0.8));
+        let second = fixture.file("second.wav", &constant_wav(3, 0.4));
+        let playable = |id: TrackId, path: &std::path::Path| Playable {
+            track_id: id,
+            source: TrackSource::Local(path.to_path_buf()),
+            title: String::new(),
+            artist: String::new(),
+            duration_ms: None,
+        };
+        let mut queue = QueueState::default();
+        queue.replace(
+            vec![(1, QueueSource::Local), (2, QueueSource::Local)],
+            0,
+            false,
+        );
+        let transition = queue.transition(1, 77).unwrap();
+
+        let (engine, mut pull) = AudioEngine::for_stream_test();
+        engine.set_queue_revision(transition.queue_revision);
+        engine
+            .cmd_tx
+            .send(AudioCommand::SetCrossfade(Duration::from_secs(1)))
+            .unwrap();
+        engine
+            .cmd_tx
+            .send(AudioCommand::Open {
+                playable: playable(1, &first),
+                autoplay: true,
+                resume_ms: None,
+                request_id: 1,
+            })
+            .unwrap();
+        engine
+            .cmd_tx
+            .send(AudioCommand::PrimeNext {
+                playable: Some(playable(2, &second)),
+                transition: Some(transition),
+            })
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut last_first_ms = 0;
+        let mut blended: Vec<f32> = Vec::new();
+        let mut switched = false;
+        while blended.len() < 48_000 * 3 / 2 {
+            assert!(std::time::Instant::now() < deadline, "переход не случился");
+            let Some(block) = pull() else {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            assert!(!block.is_track_end, "первый трек не заканчивается паузой");
+            if block.transition.is_some() {
+                assert_eq!(block.track_id, 2);
+                switched = true;
+            }
+            if switched {
+                blended.extend_from_slice(&block.samples[..block.valid_frames]);
+            } else {
+                assert_eq!(block.track_id, 1);
+                last_first_ms = block.end_ms;
+            }
+        }
+        assert!(
+            (1_900..=2_100).contains(&last_first_ms),
+            "переход начинается за секунду до конца, а не в конце: {last_first_ms} мс"
+        );
+        assert!(
+            (blended[0] - 0.8).abs() < 0.05,
+            "начало перехода звучит как старый трек: {}",
+            blended[0]
+        );
+        // Посередине 0.8·cos45° + 0.4·sin45° ≈ 0.849; линейный переход провалился бы до 0.6.
+        let middle = blended[24_000];
+        let expected = (0.8 + 0.4) * std::f32::consts::FRAC_1_SQRT_2;
+        assert!(
+            (middle - expected).abs() < 0.02,
+            "посередине громкость не проседает (синус/косинус): {middle}"
+        );
+        let after = blended[48_000 + 1_000];
+        assert!(
+            (after - 0.4).abs() < 0.01,
+            "после перехода играет только новый трек: {after}"
+        );
+    }
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 

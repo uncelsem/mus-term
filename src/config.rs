@@ -35,6 +35,9 @@ pub struct AppConfig {
     pub favorite_stations: Vec<RadioStation>,
     #[serde(default)]
     pub ytm_save_session: bool,
+    /// Плавный переход между треками в секундах; 0 — выключен.
+    #[serde(default)]
+    pub crossfade_secs: u8,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
@@ -78,6 +81,7 @@ impl Default for AppConfig {
             output_mode: OutputMode::Shared,
             favorite_stations: Vec::new(),
             ytm_save_session: false,
+            crossfade_secs: 0,
             extra: BTreeMap::new(),
         }
     }
@@ -218,6 +222,7 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         zen_hands,
         transition_particles,
         favorite_stations,
+        crossfade_secs,
     );
     let current_output = (&current.audio_device, current.output_mode);
     let previous_output = (&previous.audio_device, previous.output_mode);

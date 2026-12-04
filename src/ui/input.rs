@@ -318,6 +318,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('d') | KeyCode::Char('D') => app.download_selected_yt(),
         KeyCode::Char('l' | 'L') => app.heart_soundcloud(),
+        KeyCode::Char('x' | 'X') => app.cycle_crossfade(),
         KeyCode::Delete if app.view_mode == PlayerView::Split => match app.active_tab {
             SourceTab::Local => app.delete_selected_local(),
             SourceTab::SoundCloud => app.delete_selected_soundcloud(),
