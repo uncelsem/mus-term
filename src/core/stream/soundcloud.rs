@@ -131,7 +131,9 @@ impl From<&str> for FetchError {
 
 /// Трек SoundCloud; если там его проиграть нельзя, та же песня берётся с YouTube Music.
 pub fn resolve(item: &YtTrackItem) -> Result<ResolvedSource, String> {
-    resolve_with(item, &cache_dir(), download, youtube_fallback)
+    resolve_with(item, &cache_dir(), download, |item| {
+        youtube_fallback(item, false)
+    })
 }
 
 fn resolve_with(
@@ -150,11 +152,11 @@ fn resolve_with(
 }
 
 /// Находит ту же песню на YouTube Music и оставляет треку название и обложку SoundCloud.
-fn youtube_fallback(item: &YtTrackItem) -> Result<ResolvedSource, String> {
+fn youtube_fallback(item: &YtTrackItem, for_saving: bool) -> Result<ResolvedSource, String> {
     let query = format!("{} {}", item.artist, item.title);
     let candidates = youtube_search(&query)?;
     let found = best_match(item, &candidates).ok_or("такого трека там нет")?;
-    let mut resolved = resolve_guest(found)?;
+    let mut resolved = resolve_guest(found, for_saving)?;
     if let TrackSource::HttpVod { cover_url, .. } = &mut resolved.source
         && item.thumbnail.is_some()
     {
@@ -419,12 +421,21 @@ pub fn saved_path(folder: &Path, item: &YtTrackItem) -> Option<PathBuf> {
     find_with_stem(folder, &file_stem(item))
 }
 
+/// В WebM (Matroska) теги и обложку записать нельзя, поэтому он хуже M4A.
+pub fn is_untaggable(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("webm"))
+}
+
 pub fn save(item: &YtTrackItem, folder: &Path) -> Result<PathBuf, String> {
     save_with(item, folder, |item| {
         if is_soundcloud(item) {
-            resolve(item)
+            resolve_with(item, &cache_dir(), download, |item| {
+                youtube_fallback(item, true)
+            })
         } else {
-            resolve_guest(item)
+            resolve_guest(item, true)
         }
     })
 }
@@ -434,9 +445,11 @@ fn save_with(
     folder: &Path,
     resolve: impl FnOnce(&YtTrackItem) -> Result<ResolvedSource, String>,
 ) -> Result<PathBuf, String> {
-    if let Some(path) = saved_path(folder, item) {
-        return Ok(path);
-    }
+    // WebM из ранних версий без тегов и длительности: такой файл заменяется на M4A.
+    let outdated = match saved_path(folder, item) {
+        Some(path) if !is_untaggable(&path) => return Ok(path),
+        other => other,
+    };
     let source = resolve(item)?.source;
     let ext = match &source {
         TrackSource::Local(cached) => cached
@@ -471,6 +484,9 @@ fn save_with(
             let _ = fs::remove_file(&temp);
             format!("Не удалось сохранить трек: {error}")
         })?;
+    if let Some(old) = outdated.filter(|old| *old != dest) {
+        let _ = fs::remove_file(old);
+    }
     Ok(dest)
 }
 
@@ -821,6 +837,36 @@ pub(crate) mod tests {
                 .all(|r| r.contains("X-Test: 1") || r.contains("x-test: 1"))
         );
         assert_eq!(saved_path(&folder, &item), Some(saved));
+    }
+
+    #[test]
+    fn heart_replaces_an_untagged_webm_with_m4a() {
+        let fixture = TestLibrary::new();
+        let folder = fixture.0.join(SAVE_FOLDER);
+        fs::create_dir_all(&folder).unwrap();
+        let item = track("3", "ZOZO diss");
+        let webm = folder.join("Artist - ZOZO diss.webm");
+        fs::write(&webm, b"old").unwrap();
+        assert!(is_untaggable(&webm));
+        assert_eq!(saved_path(&folder, &item), Some(webm.clone()));
+
+        let cache = fixture.0.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let cached = cache.join("sc-3.m4a");
+        fs::write(&cached, b"new").unwrap();
+        let saved = save_with(&item, &folder, |item| {
+            Ok(ResolvedSource {
+                item: item.clone(),
+                source: TrackSource::Local(cached.clone()),
+                duration_ms: None,
+            })
+        })
+        .unwrap();
+        assert_eq!(saved, folder.join("Artist - ZOZO diss.m4a"));
+        assert!(!webm.exists(), "старый WebM удалён");
+        assert_eq!(saved_path(&folder, &item), Some(saved.clone()));
+        let again = save_with(&item, &folder, |_| Err("M4A уже сохранён".into())).unwrap();
+        assert_eq!(again, saved);
     }
 
     #[test]
