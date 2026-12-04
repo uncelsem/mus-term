@@ -305,7 +305,9 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('d') | KeyCode::Char('D') => app.download_selected_yt(),
         KeyCode::Char('l' | 'L') => app.heart_soundcloud(),
         KeyCode::Char('i') | KeyCode::Char('I') => {
-            if app.active_tab == SourceTab::YouTube && !app.ytm.capabilities.helper {
+            if matches!(app.active_tab, SourceTab::YouTube | SourceTab::SoundCloud)
+                && !app.ytm.capabilities.helper
+            {
                 app.install_yt_dlp();
             }
         }
