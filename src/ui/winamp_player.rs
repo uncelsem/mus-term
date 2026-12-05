@@ -35,7 +35,7 @@ pub struct Sprites {
 
 const SHEETS: [&str; 14] = [
     "main", "titlebar", "cbuttons", "numbers", "nums_ex", "text", "posbar", "volume", "balance",
-    "playpaus", "monoster", "shufrep", "pledit", "gen",
+    "playpaus", "monoster", "shufrep", "pledit", "eqmain",
 ];
 
 impl Sprites {
