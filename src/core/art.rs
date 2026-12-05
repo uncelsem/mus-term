@@ -559,6 +559,18 @@ pub struct CoverRenderer {
     pub transition_t: f32,
     pub transition_seed: u64,
     pub frame: AsciiFrame,
+    /// Параметры последней отрисовки: неподвижная обложка не пересчитывается каждый кадр.
+    rendered: Option<RenderKey>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct RenderKey {
+    width: usize,
+    height: usize,
+    mode: CoverMode,
+    palette: GlyphPalette,
+    revision: u64,
+    angle: u32,
 }
 
 impl CoverRenderer {
@@ -571,6 +583,7 @@ impl CoverRenderer {
             transition_t: 1.0,
             transition_seed: 1,
             frame: AsciiFrame::default(),
+            rendered: None,
         }
     }
 
@@ -621,6 +634,20 @@ impl CoverRenderer {
         _bass: f32,
         orbit_bands: Option<&[f32; NUM_BANDS]>,
     ) {
+        // Кадр зависит только от этих параметров, пока нет частиц и лучей вокруг диска.
+        let key = RenderKey {
+            width,
+            height,
+            mode,
+            palette,
+            revision: self.revision,
+            angle: self.angle.to_bits(),
+        };
+        let still = self.transition_t >= 0.999 && orbit_bands.is_none();
+        if still && self.rendered == Some(key) {
+            return;
+        }
+        self.rendered = still.then_some(key);
         self.frame.resize(width, height);
         if width < 2 || height < 2 || (palette == GlyphPalette::Ascii && (width < 6 || height < 4))
         {

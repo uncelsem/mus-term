@@ -555,7 +555,10 @@ impl App {
         self.refresh_prefetch_near_eof();
         self.prefetch_mix();
         self.prefetch_soundcloud_wave();
-        self.analyzer.update(dt_secs, is_playing);
+        // Без визуализатора спектр никто не рисует: FFT не считаем.
+        let spectrum =
+            is_playing && self.config.visualizer_mode != crate::core::types::VisualizerMode::Off;
+        self.analyzer.update(dt_secs, spectrum);
 
         self.drain_library_events();
     }
@@ -648,8 +651,12 @@ impl App {
         {
             // 25 кадров в секунду: глазу плавно, а процессору заметно легче, чем 30.
             40
-        } else if playing {
+        } else if playing && self.karaoke_visible() {
+            // Подсветка слов в тексте песни должна идти точно в такт.
             100
+        } else if playing {
+            // Двигаются только время и полоса прогресса: 4 кадра в секунду хватает.
+            250
         } else {
             500
         };
@@ -752,6 +759,16 @@ impl App {
         self.hitboxes.invalidate();
         self.config.visualizer_mode = self.config.visualizer_mode.next();
         self.persist_config();
+    }
+
+    /// На экране текст песни с привязкой ко времени.
+    fn karaoke_visible(&self) -> bool {
+        matches!(self.lyrics, crate::core::lyrics::LyricsState::Synced { .. })
+            && matches!(
+                self.view_mode,
+                crate::core::types::PlayerView::CoverLyrics
+                    | crate::core::types::PlayerView::SideLyrics
+            )
     }
 
     pub fn cycle_player_view(&mut self) {
@@ -1332,7 +1349,7 @@ mod tests {
         app.config.visualizer_mode = VisualizerMode::Off;
         assert_eq!(
             app.frame_interval(),
-            Duration::from_millis(100),
+            Duration::from_millis(250),
             "неподвижная картинка: обновляются только прогресс и текст"
         );
 
