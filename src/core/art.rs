@@ -391,12 +391,13 @@ impl CoverTexture {
             1.0
         };
         let scale = w.min(h) * 0.95 / projection;
+        let turn = Turn::new(angle);
         image::RgbaImage::from_fn(width, height, |x, y| {
             let (color, coverage) = sample_mode(
                 self,
                 (x as f32 + 0.5 - w) / scale,
                 (h - y as f32 - 0.5) / scale,
-                angle,
+                turn,
                 mode,
             );
             let alpha = (coverage * 255.0).round() as u8;
@@ -709,6 +710,7 @@ impl CoverRenderer {
             (0.25, -0.33),
         ];
 
+        let turn = Turn::new(self.angle);
         for row in 0..height {
             for col in 0..width {
                 let bx = (col as f32 + 0.5 - cx) * step_x;
@@ -723,7 +725,7 @@ impl CoverRenderer {
                 for (k, &(ox, oy)) in SUB_OFFSETS.iter().enumerate() {
                     let sx = bx + ox * step_x;
                     let sy = by + oy * step_y;
-                    let (c, cov) = sample_mode(&self.texture, sx, sy, self.angle, mode);
+                    let (c, cov) = sample_mode(&self.texture, sx, sy, turn, mode);
                     cov_sum += cov;
                     if cov > 0.01 {
                         // Perceptual brightness curve so dark hair/eyes & bright highlights both stay distinct
@@ -906,14 +908,15 @@ impl CoverRenderer {
     ) {
         let step_x = aspect / scale;
         let step_y = 1.0 / scale;
+        let turn = Turn::new(self.angle);
         for row in 0..height {
             for col in 0..width {
                 let x = (col as f32 + 0.5 - cx) * step_x;
                 let y_top = (cy - (row as f32 + 0.25)) * step_y;
                 let y_bot = (cy - (row as f32 + 0.75)) * step_y;
 
-                let (c_top, cov_top) = sample_mode(&self.texture, x, y_top, self.angle, mode);
-                let (c_bot, cov_bot) = sample_mode(&self.texture, x, y_bot, self.angle, mode);
+                let (c_top, cov_top) = sample_mode(&self.texture, x, y_top, turn, mode);
+                let (c_bot, cov_bot) = sample_mode(&self.texture, x, y_bot, turn, mode);
 
                 let idx = row * width + col;
                 if cov_top <= 0.04 && cov_bot <= 0.04 {
@@ -956,15 +959,35 @@ fn match_shape_glyph(v: &[f32; 6]) -> char {
 }
 
 #[inline]
-fn sample_mode(tex: &CoverTexture, x: f32, y: f32, angle: f32, mode: CoverMode) -> ([f32; 3], f32) {
+fn sample_mode(tex: &CoverTexture, x: f32, y: f32, turn: Turn, mode: CoverMode) -> ([f32; 3], f32) {
     match mode {
-        CoverMode::Disc => sample_disc(tex, x, y, angle),
-        CoverMode::Spin3D => sample_spin_3d(tex, x, y, angle),
+        CoverMode::Disc => sample_disc(tex, x, y, turn),
+        CoverMode::Spin3D => sample_spin_3d(tex, x, y, turn),
         CoverMode::StaticGlow => sample_static(tex, x, y),
     }
 }
 
-fn sample_disc(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], f32) {
+/// Поворот обложки: синус и косинус считаются один раз на кадр, а не в каждой точке.
+#[derive(Clone, Copy)]
+struct Turn {
+    cos: f32,
+    sin: f32,
+}
+
+impl Turn {
+    fn new(angle: f32) -> Self {
+        Self {
+            cos: (-angle).cos(),
+            sin: (-angle).sin(),
+        }
+    }
+}
+
+/// cos(0.65) и sin(0.65): направление блика на диске.
+const LIGHT_COS: f32 = 0.796_084;
+const LIGHT_SIN: f32 = 0.605_186;
+
+fn sample_disc(tex: &CoverTexture, x: f32, y: f32, turn: Turn) -> ([f32; 3], f32) {
     let r2 = x * x + y * y;
     if r2 > 1.0 {
         return ([0.0; 3], 0.0);
@@ -981,8 +1004,7 @@ fn sample_disc(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], f32
         return ([0.25 * rim, 0.28 * rim, 0.33 * rim], rim);
     }
 
-    let ca = (-angle).cos();
-    let sa = (-angle).sin();
+    let (ca, sa) = (turn.cos, turn.sin);
     let rx = x * ca - y * sa;
     let ry = x * sa + y * ca;
     let u = rx * 0.5 + 0.5;
@@ -991,8 +1013,11 @@ fn sample_disc(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], f32
     let mut col = tex.sample_uv(u, v);
 
     let groove = 0.92 + 0.08 * (r * 38.0).sin();
-    let light_angle = y.atan2(x) - 0.65;
-    let spec = (light_angle.cos().abs()).powf(8.0) * 0.18 * (1.0 - (r - 0.55).abs());
+    // cos(atan2(y, x) − 0.65) без atan2 и cos: проекция на направление блика.
+    let light = ((x * LIGHT_COS + y * LIGHT_SIN) / r).abs();
+    let light2 = light * light;
+    let light4 = light2 * light2;
+    let spec = light4 * light4 * 0.18 * (1.0 - (r - 0.55).abs());
     for c in &mut col {
         *c = (*c * groove + spec).clamp(0.0, 1.0);
     }
@@ -1009,7 +1034,7 @@ fn spin_projection_extent() -> f32 {
     radius * SPIN_CAMERA_Z / (SPIN_CAMERA_Z - radius)
 }
 
-fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], f32) {
+fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, turn: Turn) -> ([f32; 3], f32) {
     let cam_z = SPIN_CAMERA_Z;
     let half_xy = SPIN_HALF_FACE;
     let half_z = SPIN_HALF_DEPTH;
@@ -1022,8 +1047,7 @@ fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], 
     let dy = dy * inv_len;
     dz *= inv_len;
 
-    let c = (-angle).cos();
-    let s = (-angle).sin();
+    let (c, s) = (turn.cos, turn.sin);
     let ox = cam_z * s;
     let oy = 0.0f32;
     let oz = cam_z * c;
@@ -1052,7 +1076,7 @@ fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], 
         let u = (hx / half_xy) * 0.5 + 0.5;
         let v = 0.5 - (hy / half_xy) * 0.5;
         let mut col = tex.sample_uv(u, v);
-        let light = 0.35 + 0.72 * angle.cos().abs();
+        let light = 0.35 + 0.72 * turn.cos.abs();
         for ch in &mut col {
             *ch = (*ch * light).min(1.0);
         }
@@ -1061,7 +1085,7 @@ fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], 
         let u = 0.5 - (hx / half_xy) * 0.5;
         let v = 0.5 - (hy / half_xy) * 0.5;
         let mut col = tex.sample_uv(u, v);
-        let light = 0.28 + 0.58 * angle.cos().abs();
+        let light = 0.28 + 0.58 * turn.cos.abs();
         for ch in &mut col {
             *ch = (*ch * light * 0.85).min(1.0);
         }
@@ -1164,8 +1188,19 @@ fn srgb_to_linear(v: u8) -> f32 {
     }
 }
 
+/// Шагов таблицы перевода linear → sRGB: ошибка не больше одного уровня яркости.
+const SRGB_STEPS: usize = 4096;
+
 #[inline]
 fn linear_to_srgb_u8(v: f32) -> u8 {
+    static TABLE: std::sync::OnceLock<[u8; SRGB_STEPS + 1]> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        std::array::from_fn(|i| linear_to_srgb_exact(i as f32 / SRGB_STEPS as f32))
+    });
+    table[(v.clamp(0.0, 1.0) * SRGB_STEPS as f32 + 0.5) as usize]
+}
+
+fn linear_to_srgb_exact(v: f32) -> u8 {
     let x = v.clamp(0.0, 1.0);
     let s = if x <= 0.0031308 {
         x * 12.92
