@@ -19,7 +19,6 @@ pub mod wallpaper;
 pub mod winamp_desk;
 pub mod winamp_player;
 pub mod winamp_skin;
-pub mod window_fit;
 mod ytm_account;
 mod ytm_view;
 pub mod zen_view;

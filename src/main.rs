@@ -236,8 +236,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut replay = replay.into_iter();
 
     let mut last_tick = Instant::now();
-    // Со скином Winamp окно терминала подгоняется под его окна.
-    let mut window_fit = ui::window_fit::WindowFit::default();
 
     let res = (|| -> io::Result<()> {
         while !app.should_quit {
@@ -246,14 +244,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             last_tick = now;
 
             app.tick(dt);
-            let winamp = app.view_mode == core::types::PlayerView::Split
-                && ui::winamp_player::active().is_some();
-            let want = winamp.then(|| {
-                let cell = app.graphics.caps().cell().unwrap_or((8, 16));
-                ui::winamp_desk::preferred_size(cell, ui::window_fit::largest())
-            });
-            let size = terminal.size()?;
-            window_fit.update(want, (size.width, size.height));
             let frame_start = Instant::now();
             terminal.draw(|f| ui::draw(f, &mut app))?;
             app.note_frame_time(frame_start.elapsed());
@@ -295,7 +285,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     })();
 
-    window_fit.restore();
     let cleanup = app.graphics.cleanup(terminal.backend_mut());
     if res.is_err() || cleanup.is_err() {
         let _ = ui::terminal_graphics::erase_all(session.protocol, terminal.backend_mut());

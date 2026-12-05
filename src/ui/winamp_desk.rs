@@ -27,8 +27,6 @@ const RIGHT: u32 = 20;
 /// Сколько картинки под главным окном видно над плейлистом (из 116 пикселей окна
 /// эквалайзера), в пикселях скина.
 const EQ_SHOWN: u32 = 87;
-/// Доля высоты под главное окно и картинку под ним.
-const MAIN_SHARE: f32 = 0.62;
 
 /// Что меняется в рамке: от этого зависит, когда её пересобирать.
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -45,26 +43,6 @@ thread_local! {
     static FRAME: RefCell<Option<(u64, Arc<RgbaImage>)>> = const { RefCell::new(None) };
 }
 
-/// Размер окна терминала (столбцы, строки), при котором экран Winamp выглядит как
-/// окна Winamp в двойном размере (или меньше, если экран не вмещает).
-pub fn preferred_size(cell: (u16, u16), largest: Option<(u16, u16)>) -> (u16, u16) {
-    let (cw, ch) = (f32::from(cell.0.max(1)), f32::from(cell.1.max(1)));
-    let shown = (winamp_player::HEIGHT + EQ_SHOWN) as f32;
-    let size = |scale: f32| {
-        let columns = (winamp_player::WIDTH as f32 * scale / cw).ceil() as u16 + 1;
-        // Главное окно с картинкой под ним занимают 62% высоты; плюс строка подсказок.
-        let rows = (shown * scale / (ch * MAIN_SHARE)).ceil() as u16 + 1;
-        (columns, rows)
-    };
-    for scale in [2.0, 1.5, 1.0] {
-        let (columns, rows) = size(scale);
-        if largest.is_none_or(|(w, h)| columns <= w && rows <= h) {
-            return (columns, rows);
-        }
-    }
-    size(1.0)
-}
-
 /// Рисует экран Winamp. `area` — всё окно терминала, кроме строки подсказок.
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect, sprites: &Sprites) {
     let cell = app.graphics.caps().cell().unwrap_or((8, 16));
@@ -72,7 +50,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect, sprites: &Sprites) {
     // Как в Winamp: главное окно, под ним продолжение картинки скина и плейлист той
     // же ширины. Столбец по центру; главное окно и картинка занимают до 62% высоты.
     let max_w = f32::from(area.width) * cw;
-    let max_h = f32::from(area.height) * ch * MAIN_SHARE;
+    let max_h = f32::from(area.height) * ch * 0.62;
     let shown = winamp_player::HEIGHT + EQ_SHOWN;
     let mut scale = (max_w / winamp_player::WIDTH as f32).min(max_h / shown as f32);
     if scale >= 1.0 {
