@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-const ACTIONS: [(CollectionAction, &str); 7] = [
+const ACTIONS: [(CollectionAction, &str); 9] = [
     (CollectionAction::Library, "Мои плейлисты"),
     (CollectionAction::Likes, "Понравившиеся"),
     (CollectionAction::Create, "+ Приватный плейлист"),
@@ -20,6 +20,11 @@ const ACTIONS: [(CollectionAction, &str); 7] = [
     ),
     (CollectionAction::Like, "Поставить лайк"),
     (CollectionAction::Unlike, "Снять лайк"),
+    (CollectionAction::LikeAll, "Лайкнуть весь плейлист"),
+    (
+        CollectionAction::UnlikeAll,
+        "Снять лайки со всего плейлиста",
+    ),
 ];
 
 pub fn handle_key(app: &mut App, key: KeyEvent) {
@@ -99,6 +104,9 @@ fn enabled(app: &App, action: CollectionAction) -> bool {
     }
     match (action, app.ytm.selected()) {
         (CollectionAction::Create, _) => true,
+        (CollectionAction::LikeAll | CollectionAction::UnlikeAll, _) => {
+            app.ytm_rateable_collection().is_some()
+        }
         (CollectionAction::Remove, Some(YtmItem::Track { occurrence, .. })) => occurrence.is_some(),
         (
             CollectionAction::Add | CollectionAction::Like | CollectionAction::Unlike,

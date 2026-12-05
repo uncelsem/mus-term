@@ -282,7 +282,7 @@ impl App {
             Mutation::Add { playlist, .. } | Mutation::Remove { playlist, .. } => {
                 target == playlist
             }
-            Mutation::Rate { .. } => *target == BrowseTarget::Likes,
+            Mutation::Rate { .. } | Mutation::RateAll { .. } => *target == BrowseTarget::Likes,
         };
         // Refresh previously visited private collections when next opened.
         for page in &mut self.ytm.history {

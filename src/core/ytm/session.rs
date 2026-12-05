@@ -263,6 +263,32 @@ impl Session {
         action: &Mutation,
         previous: Option<HashSet<String>>,
     ) -> EditResult {
+        if let Mutation::RateAll { playlist, liked } = action {
+            let mut ids = Vec::new();
+            if let Err(status) = self.visit_collection(agent, playlist, |item| {
+                if let YtmItem::Track { video_id, .. } = item
+                    && !ids.contains(&video_id)
+                {
+                    ids.push(video_id);
+                }
+            }) {
+                return EditResult::Failed(status);
+            }
+            return rate_all(
+                &ids,
+                || self.mutate(agent, action),
+                |video_id| {
+                    self.mutate(
+                        agent,
+                        &Mutation::Rate {
+                            video_id: video_id.to_owned(),
+                            liked: *liked,
+                        },
+                    )
+                },
+                || self.active(),
+            );
+        }
         edit_once(
             action,
             previous,
@@ -313,7 +339,40 @@ fn edit_once(
     }
 }
 
+/// Лайк каждому треку по очереди; лайк самого плейлиста — по возможности.
+fn rate_all(
+    ids: &[String],
+    rate_playlist: impl FnOnce() -> Result<(), ApiError>,
+    mut rate: impl FnMut(&str) -> Result<(), ApiError>,
+    active: impl Fn() -> bool,
+) -> EditResult {
+    if ids.is_empty() {
+        return EditResult::Failed(YtmShelfStatus::Failed("В плейлисте нет треков".into()));
+    }
+    // Вход через Google API не умеет лайкать плейлист целиком: тогда только треки.
+    let _ = rate_playlist();
+    let mut done = 0;
+    for id in ids {
+        if !active() {
+            break;
+        }
+        // Один неудачный трек не останавливает остальные.
+        if rate(id).is_ok() {
+            done += 1;
+        }
+    }
+    if done == 0 {
+        EditResult::Failed(YtmShelfStatus::Failed(
+            "YouTube не принял лайки. Проверь права аккаунта".into(),
+        ))
+    } else {
+        EditResult::Counted(done, ids.len())
+    }
+}
+
 pub enum EditResult {
+    /// Массовый лайк: сколько треков из скольких.
+    Counted(usize, usize),
     Confirmed,
     Uncertain(HashSet<String>),
     Failed(YtmShelfStatus),
@@ -323,6 +382,39 @@ pub enum EditResult {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn rating_a_whole_playlist_counts_tracks_and_survives_single_failures() {
+        let ids: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        let mut rated = Vec::new();
+        let result = rate_all(
+            &ids,
+            || Err(ApiError::Denied),
+            |id| {
+                rated.push(id.to_owned());
+                if id == "b" {
+                    Err(ApiError::Uncertain)
+                } else {
+                    Ok(())
+                }
+            },
+            || true,
+        );
+        assert!(matches!(result, EditResult::Counted(2, 3)));
+        assert_eq!(
+            rated, ids,
+            "лайк плейлиста не удался, треки всё равно лайкнуты"
+        );
+        assert!(matches!(
+            rate_all(&[], || Ok(()), |_| Ok(()), || true),
+            EditResult::Failed(_)
+        ));
+        let stopped = rate_all(&ids, || Ok(()), |_| Ok(()), || false);
+        assert!(
+            matches!(stopped, EditResult::Failed(_)),
+            "отмена до первого трека"
+        );
+    }
 
     #[test]
     fn ambiguous_create_or_add_only_reads_on_repeat_until_the_new_id_appears() {

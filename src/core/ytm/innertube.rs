@@ -217,6 +217,18 @@ impl<'a> MusicApi<'a> {
                 },
                 json!({"target": {"videoId": video_id}}),
             ),
+            // Сам плейлист: как кнопка «нравится» у плейлиста в YouTube Music.
+            Mutation::RateAll {
+                playlist: BrowseTarget::Playlist(id),
+                liked,
+            } => (
+                if *liked {
+                    "like/like"
+                } else {
+                    "like/removelike"
+                },
+                json!({"target": {"playlistId": id.trim_start_matches("VL")}}),
+            ),
             _ => return Err(ApiError::Denied),
         };
         let response = self.call(endpoint, payload, None)?;

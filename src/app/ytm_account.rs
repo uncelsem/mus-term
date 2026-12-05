@@ -32,6 +32,8 @@ pub enum CollectionAction {
     Remove,
     Like,
     Unlike,
+    LikeAll,
+    UnlikeAll,
 }
 
 pub enum Dialog {
@@ -377,6 +379,23 @@ impl App {
             self.ytm.account.dialog = Some(Dialog::Edit(Form::new(FormKind::Create, &[""])));
             return;
         }
+        if matches!(
+            action,
+            CollectionAction::LikeAll | CollectionAction::UnlikeAll
+        ) {
+            let Some(playlist) = self.ytm_rateable_collection() else {
+                self.set_status("Открой плейлист или альбом, или выбери его карточку");
+                return;
+            };
+            let liked = action == CollectionAction::LikeAll;
+            self.set_status(if liked {
+                "Ставлю лайки всем трекам плейлиста…"
+            } else {
+                "Снимаю лайки с треков плейлиста…"
+            });
+            self.start_ytm_edit(Mutation::RateAll { playlist, liked });
+            return;
+        }
         let Some(YtmItem::Track {
             video_id,
             occurrence,
@@ -477,6 +496,23 @@ impl App {
         self.hitboxes.invalidate();
     }
 
+    /// Плейлист или альбом для лайка целиком: выбранная карточка или открытая страница.
+    pub fn ytm_rateable_collection(&self) -> Option<BrowseTarget> {
+        let rateable = |target: &BrowseTarget| {
+            matches!(
+                target,
+                BrowseTarget::Playlist(_) | BrowseTarget::DataPlaylist(_)
+            ) || matches!(target, BrowseTarget::Browse { id, .. } if id.starts_with("MPRE"))
+        };
+        if let Some(YtmItem::Collection { target, .. }) = self.ytm.selected()
+            && rateable(target)
+        {
+            return Some(target.clone());
+        }
+        let current = &self.ytm.current.target;
+        rateable(current).then(|| current.clone())
+    }
+
     fn start_ytm_edit(&mut self, action: Mutation) {
         let session = self.ytm.account.session.clone();
         let previous = self
@@ -553,6 +589,25 @@ impl App {
                 AccountEvent::Edited(action, result) => {
                     self.ytm.account.uncertain.retain(|(old, _)| old != &action);
                     let message = match result {
+                        EditResult::Counted(done, total) => {
+                            self.refresh_ytm_after_edit(&action);
+                            let liked = matches!(action, Mutation::RateAll { liked: true, .. });
+                            self.set_status(if done == total {
+                                format!(
+                                    "{} {done} треков",
+                                    if liked {
+                                        "Лайкнуто"
+                                    } else {
+                                        "Лайк снят с"
+                                    }
+                                )
+                            } else {
+                                format!(
+                                    "Готово {done} из {total} треков, остальные YouTube не принял"
+                                )
+                            });
+                            continue;
+                        }
                         EditResult::Confirmed => {
                             self.refresh_ytm_after_edit(&action);
                             "Изменение подтверждено"

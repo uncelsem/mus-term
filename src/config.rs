@@ -144,10 +144,40 @@ pub fn library_cache_path() -> PathBuf {
 
 pub fn load_config() -> AppConfig {
     let path = config_path();
-    match fs::read_to_string(&path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+    // Файл могут как раз заменять (атомарная запись другого окна): пробуем ещё раз.
+    let raw = fs::read(path).or_else(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        fs::read(path)
+    });
+    match raw {
+        Ok(raw) => parse_config(&raw).unwrap_or_else(|| {
+            // Совсем нечитаемый файл не затираем молча: оставляем копию рядом.
+            let _ = fs::copy(path, path.with_extension("json.bak"));
+            AppConfig::default()
+        }),
         Err(_) => AppConfig::default(),
     }
+}
+
+/// Настройки из JSON. Поле, которое эта версия не понимает (например, значение
+/// из другой версии плеера), получает значение по умолчанию, а остальные, включая
+/// папку с музыкой, сохраняются.
+pub fn parse_config(raw: &[u8]) -> Option<AppConfig> {
+    if let Ok(config) = serde_json::from_slice(raw) {
+        return Some(config);
+    }
+    let serde_json::Value::Object(fields) = serde_json::from_slice(raw).ok()? else {
+        return None;
+    };
+    let valid: serde_json::Map<String, serde_json::Value> = fields
+        .into_iter()
+        .filter(|(key, value)| {
+            let single =
+                serde_json::Value::Object([(key.clone(), value.clone())].into_iter().collect());
+            serde_json::from_value::<AppConfig>(single).is_ok()
+        })
+        .collect();
+    serde_json::from_value(serde_json::Value::Object(valid)).ok()
 }
 
 pub fn save_config(cfg: &AppConfig) -> io::Result<()> {
@@ -181,7 +211,7 @@ fn save_config_changes_at(
 
     let _lock = lock_atomic_write(path)?;
     let mut saved = match fs::read(path) {
-        Ok(raw) => serde_json::from_slice(&raw)?,
+        Ok(raw) => parse_config(&raw).unwrap_or_default(),
         Err(err) if err.kind() == io::ErrorKind::NotFound => AppConfig::default(),
         Err(err) => return Err(err),
     };
@@ -586,6 +616,20 @@ mod tests {
             StartupLibrary::NeedsPicker(Some(_))
         ));
         assert_eq!(cfg.library_roots, roots);
+    }
+
+    #[test]
+    fn one_unknown_value_does_not_wipe_the_music_folder() {
+        let raw = r#"{"version": 1, "library_roots": ["D:\\Music"], "volume": 0.4,
+            "cover_mode": "SomethingNew", "visualizer_mode": 42, "skin": "Неон"}"#
+            .as_bytes();
+        let cfg = parse_config(raw).unwrap();
+        assert_eq!(cfg.library_roots, vec![PathBuf::from(r"D:\Music")]);
+        assert_eq!(cfg.volume, 0.4);
+        assert_eq!(cfg.skin, "Неон");
+        assert_eq!(cfg.cover_mode, AppConfig::default().cover_mode);
+        assert_eq!(cfg.visualizer_mode, AppConfig::default().visualizer_mode);
+        assert!(parse_config(b"{oops").is_none());
     }
 
     #[test]

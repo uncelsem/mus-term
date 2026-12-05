@@ -123,6 +123,11 @@ pub enum Mutation {
         video_id: String,
         liked: bool,
     },
+    /// Лайк (или снятие лайка) каждому треку плейлиста или альбома.
+    RateAll {
+        playlist: BrowseTarget,
+        liked: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
