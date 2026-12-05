@@ -33,9 +33,9 @@ pub struct Sprites {
     pub(crate) list_bg: Rgba<u8>,
 }
 
-const SHEETS: [&str; 14] = [
+const SHEETS: [&str; 13] = [
     "main", "titlebar", "cbuttons", "numbers", "nums_ex", "text", "posbar", "volume", "balance",
-    "playpaus", "monoster", "shufrep", "pledit", "eqmain",
+    "playpaus", "monoster", "shufrep", "pledit",
 ];
 
 impl Sprites {
