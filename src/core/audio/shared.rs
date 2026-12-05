@@ -156,8 +156,17 @@ pub fn list_output_devices() -> Vec<String> {
 }
 
 pub struct SharedOutput {
-    _stream: Stream,
+    _stream: Playback,
     info: OutputFormatInfo,
+}
+
+/// Что держит звук включённым, пока живёт выход (читать не нужно, важен Drop).
+#[allow(dead_code)]
+enum Playback {
+    Cpal(Stream),
+    /// Windows XP и другие системы без WASAPI: старый waveOut.
+    #[cfg(windows)]
+    WaveOut(waveout::WaveOut),
 }
 
 impl SharedOutput {
@@ -167,8 +176,13 @@ impl SharedOutput {
         analysis_prod: HeapProd<(f32, f32)>,
         shared: Arc<OutputSharedState>,
     ) -> Result<Self, String> {
-        let host = host().ok_or("Звуковая система (ALSA) недоступна")?;
         let name = name.filter(|_| !cfg!(target_os = "android"));
+        // В Windows XP нет WASAPI: системный выход открывается через waveOut.
+        #[cfg(windows)]
+        if name.is_none() && host().and_then(|h| h.default_output_device()).is_none() {
+            return waveout::open(cons, analysis_prod, shared);
+        }
+        let host = host().ok_or("Звуковая система (ALSA) недоступна")?;
         let device = if let Some(target) = name {
             host.output_devices().ok().and_then(|mut iter| {
                 iter.find(|d| {
@@ -278,13 +292,162 @@ impl SharedOutput {
             .map_err(|e| format!("Не удалось запустить поток вывода: {e}"))?;
 
         Ok(Self {
-            _stream: stream,
+            _stream: Playback::Cpal(stream),
             info,
         })
     }
 
     pub fn info(&self) -> &OutputFormatInfo {
         &self.info
+    }
+}
+
+#[cfg(windows)]
+mod waveout {
+    //! Вывод через waveOut (winmm): есть во всех Windows начиная с 95, поэтому
+    //! звук работает и в XP, где нет WASAPI.
+    use super::{CallbackState, OutputSharedState, Playback, SharedOutput};
+    use crate::core::audio::PcmBlock;
+    use crate::core::types::{OutputFormatInfo, OutputMode};
+    use ringbuf::{HeapCons, HeapProd};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread::JoinHandle;
+    use windows_sys::Win32::Media::Audio::{
+        CALLBACK_NULL, HWAVEOUT, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR, WHDR_DONE,
+        WHDR_PREPARED, waveOutClose, waveOutOpen, waveOutPrepareHeader, waveOutReset,
+        waveOutUnprepareHeader, waveOutWrite,
+    };
+
+    const RATE: u32 = 44_100;
+    const CHANNELS: u16 = 2;
+    /// Четыре буфера по ~46 мс: без щелчков даже на медленном компьютере.
+    const BUFFERS: usize = 4;
+    const FRAMES: usize = 2048;
+
+    pub struct WaveOut {
+        stop: Arc<AtomicBool>,
+        thread: Option<JoinHandle<()>>,
+    }
+
+    impl Drop for WaveOut {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    pub fn open(
+        cons: HeapCons<PcmBlock>,
+        analysis_prod: HeapProd<(f32, f32)>,
+        shared: Arc<OutputSharedState>,
+    ) -> Result<SharedOutput, String> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let flag = Arc::clone(&stop);
+        let mut state = CallbackState {
+            cons,
+            analysis_prod,
+            shared,
+            channels: usize::from(CHANNELS),
+            in_channels: usize::from(CHANNELS),
+            current_block: None,
+            block_frame_idx: 0,
+            smoothed_gain: 0.0,
+            ramp_step: 1.0 / (RATE as f32 * 0.008),
+            was_starved: false,
+        };
+        let thread = std::thread::Builder::new()
+            .name("waveout".into())
+            .spawn(move || run(&mut state, &flag, &ready_tx))
+            .map_err(|e| format!("Не удалось запустить вывод звука: {e}"))?;
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(SharedOutput {
+                _stream: Playback::WaveOut(WaveOut {
+                    stop,
+                    thread: Some(thread),
+                }),
+                info: OutputFormatInfo {
+                    device_name: "waveOut".into(),
+                    sample_rate: RATE,
+                    channels: CHANNELS,
+                    mode: OutputMode::Shared,
+                },
+            }),
+            Ok(Err(error)) => {
+                let _ = thread.join();
+                Err(error)
+            }
+            Err(_) => Err("Вывод звука waveOut не запустился".into()),
+        }
+    }
+
+    fn run(
+        state: &mut CallbackState,
+        stop: &AtomicBool,
+        ready: &std::sync::mpsc::Sender<Result<(), String>>,
+    ) {
+        let block_align = CHANNELS * 2;
+        let format = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_PCM as u16,
+            nChannels: CHANNELS,
+            nSamplesPerSec: RATE,
+            nAvgBytesPerSec: RATE * u32::from(block_align),
+            nBlockAlign: block_align,
+            wBitsPerSample: 16,
+            cbSize: 0,
+        };
+        let mut device: HWAVEOUT = std::ptr::null_mut();
+        // SAFETY: указатели на локальные структуры живут всё время вызова.
+        let result = unsafe { waveOutOpen(&mut device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) };
+        if result != 0 {
+            let _ = ready.send(Err(format!("Звуковая карта недоступна (waveOut {result})")));
+            return;
+        }
+        let _ = ready.send(Ok(()));
+        let mut buffers = vec![vec![0i16; FRAMES * usize::from(CHANNELS)]; BUFFERS];
+        // SAFETY: WAVEHDR — простая структура из чисел и указателей, нули допустимы.
+        let mut headers: Vec<WAVEHDR> = (0..BUFFERS)
+            .map(|_| unsafe { std::mem::zeroed() })
+            .collect();
+        let size = std::mem::size_of::<WAVEHDR>() as u32;
+        for (header, buffer) in headers.iter_mut().zip(buffers.iter_mut()) {
+            header.lpData = buffer.as_mut_ptr().cast();
+            header.dwBufferLength = (buffer.len() * 2) as u32;
+            header.dwFlags = WHDR_DONE;
+        }
+        while !stop.load(Ordering::Acquire) {
+            let mut wrote = false;
+            for (header, buffer) in headers.iter_mut().zip(buffers.iter_mut()) {
+                if header.dwFlags & WHDR_DONE == 0 {
+                    continue;
+                }
+                // SAFETY: заголовок и буфер живут до waveOutReset/Unprepare ниже.
+                unsafe {
+                    if header.dwFlags & WHDR_PREPARED != 0 {
+                        waveOutUnprepareHeader(device, header, size);
+                    }
+                    state.fill_i16(buffer);
+                    header.dwFlags = 0;
+                    waveOutPrepareHeader(device, header, size);
+                    waveOutWrite(device, header, size);
+                }
+                wrote = true;
+            }
+            if !wrote {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        // SAFETY: останавливаем вывод, затем освобождаем заголовки и устройство.
+        unsafe {
+            waveOutReset(device);
+            for header in &mut headers {
+                waveOutUnprepareHeader(device, header, size);
+            }
+            waveOutClose(device);
+        }
     }
 }
 

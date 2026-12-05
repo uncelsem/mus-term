@@ -279,10 +279,19 @@ fn gdi_cell(geometry: &Geometry) -> Option<(u16, u16)> {
     let (cols, rows) = geometry.grid?;
     // Без этого Windows при масштабе экрана (125–200%) отдаёт уменьшенные размеры
     // и картинки выходят мелкими и смещёнными. Вызов меняет только режим DPI процесса.
+    // Функция есть только с Windows 10, поэтому ищется на ходу: в XP её нет, и
+    // прямой вызов не дал бы программе даже запуститься.
     unsafe {
-        windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
-            windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        );
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+        let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+        let module = GetModuleHandleW(user32.as_ptr());
+        if !module.is_null()
+            && let Some(set) =
+                GetProcAddress(module, c"SetProcessDpiAwarenessContext".as_ptr().cast())
+        {
+            let set: unsafe extern "system" fn(isize) -> i32 = std::mem::transmute(set);
+            set(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 as isize);
+        }
     }
     // Окно принадлежит консоли; функция только читает размер его клиентской области.
     let (width, height) = unsafe {

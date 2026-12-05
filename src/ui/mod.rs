@@ -206,6 +206,79 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_overlays(frame, app, full);
 }
 
+static BASIC_COLORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Консоль без escape-последовательностей (Windows XP, 2000) знает только 16
+/// цветов: остальные она показала бы чёрными, поэтому кадр к ним приводится.
+pub fn set_basic_colors(on: bool) {
+    BASIC_COLORS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Ближайший из 16 цветов консоли.
+fn basic_color(color: ratatui::style::Color) -> ratatui::style::Color {
+    use ratatui::style::Color;
+    let rgb = match color {
+        Color::Rgb(r, g, b) => (r, g, b),
+        Color::Indexed(index) if index < 16 => {
+            return [
+                Color::Black,
+                Color::Red,
+                Color::Green,
+                Color::Yellow,
+                Color::Blue,
+                Color::Magenta,
+                Color::Cyan,
+                Color::Gray,
+                Color::DarkGray,
+                Color::LightRed,
+                Color::LightGreen,
+                Color::LightYellow,
+                Color::LightBlue,
+                Color::LightMagenta,
+                Color::LightCyan,
+                Color::White,
+            ][usize::from(index)];
+        }
+        Color::Indexed(index) if index >= 232 => {
+            let level = 8 + (index - 232) * 10;
+            (level, level, level)
+        }
+        Color::Indexed(index) => {
+            let cube = index - 16;
+            let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+            (level(cube / 36), level(cube / 6 % 6), level(cube % 6))
+        }
+        other => return other,
+    };
+    // Цвета классической консоли Windows.
+    const PALETTE: [(Color, (u8, u8, u8)); 16] = [
+        (Color::Black, (0, 0, 0)),
+        (Color::Red, (128, 0, 0)),
+        (Color::Green, (0, 128, 0)),
+        (Color::Yellow, (128, 128, 0)),
+        (Color::Blue, (0, 0, 128)),
+        (Color::Magenta, (128, 0, 128)),
+        (Color::Cyan, (0, 128, 128)),
+        (Color::Gray, (192, 192, 192)),
+        (Color::DarkGray, (128, 128, 128)),
+        (Color::LightRed, (255, 0, 0)),
+        (Color::LightGreen, (0, 255, 0)),
+        (Color::LightYellow, (255, 255, 0)),
+        (Color::LightBlue, (0, 0, 255)),
+        (Color::LightMagenta, (255, 0, 255)),
+        (Color::LightCyan, (0, 255, 255)),
+        (Color::White, (255, 255, 255)),
+    ];
+    let distance = |(r, g, b): (u8, u8, u8)| {
+        let d = |a: u8, b: u8| (i32::from(a) - i32::from(b)).pow(2);
+        d(r, rgb.0) * 3 + d(g, rgb.1) * 4 + d(b, rgb.2) * 2
+    };
+    PALETTE
+        .iter()
+        .min_by_key(|(_, value)| distance(*value))
+        .map_or(color, |(named, _)| *named)
+}
+
 /// Картинка-фон и окна поверх всего.
 fn draw_overlays(frame: &mut Frame, app: &mut App, full: Rect) {
     // Картинка-фон скина ложится под всё, у чего нет своего фона; окна поверх — без неё.
@@ -224,6 +297,12 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, full: Rect) {
     }
     if app.customize.is_some() {
         customize::draw(frame, app, area);
+    }
+    if BASIC_COLORS.load(std::sync::atomic::Ordering::Relaxed) {
+        for cell in frame.buffer_mut().content.iter_mut() {
+            cell.fg = basic_color(cell.fg);
+            cell.bg = basic_color(cell.bg);
+        }
     }
 }
 
@@ -478,4 +557,19 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
             Constraint::Percentage((100 - percent_x) / 2),
         ])
         .split(vert[1])[1]
+}
+
+#[cfg(test)]
+mod basic_color_tests {
+    use super::basic_color;
+    use ratatui::style::Color;
+
+    #[test]
+    fn rgb_becomes_the_nearest_console_color() {
+        assert_eq!(basic_color(Color::Rgb(250, 10, 10)), Color::LightRed);
+        assert_eq!(basic_color(Color::Rgb(20, 20, 20)), Color::Black);
+        assert_eq!(basic_color(Color::Rgb(120, 40, 140)), Color::Magenta);
+        assert_eq!(basic_color(Color::Indexed(4)), Color::Blue);
+        assert_eq!(basic_color(Color::Reset), Color::Reset);
+    }
 }

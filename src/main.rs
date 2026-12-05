@@ -94,6 +94,35 @@ fn clear_screen<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>) -> Res
     Ok(())
 }
 
+/// Консоль Windows XP/2000 не понимает escape-последовательности и знает только 16
+/// цветов. `MUS_TERM_COLORS=16` включает этот режим где угодно.
+fn basic_console() -> bool {
+    if std::env::var("MUS_TERM_COLORS").is_ok_and(|v| v == "16") {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::{
+            ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_OUTPUT_HANDLE,
+            SetConsoleMode,
+        };
+        // SAFETY: только читает и пробует установить режим своей консоли.
+        unsafe {
+            let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+            let mut mode = 0;
+            if GetConsoleMode(handle, &mut mode) == 0 {
+                return false;
+            }
+            if mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0 {
+                return false;
+            }
+            return SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0;
+        }
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
 /// Текст, если все события — обычные напечатанные символы (отпускания клавиш не в счёт).
 fn typed_chars(events: &[Event]) -> Option<String> {
     use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
@@ -196,6 +225,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         EnableMouseCapture,
         EnableBracketedPaste
     )?;
+    ui::set_basic_colors(basic_console());
     let (caps, replay) = probe(&mut stdout);
     session.protocol = caps.protocol();
     app.graphics.set_caps(caps);
