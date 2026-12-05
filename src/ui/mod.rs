@@ -67,7 +67,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         if app.active_tab != SourceTab::SoundCloud {
             app.soundcloud.thumbnails.visible(&[], &[], false);
         }
+        set_text_only(true);
         winamp_desk::draw(frame, app, desk, &sprites);
+        set_text_only(false);
         if layout.show_footer {
             theme::enter_panel(theme::Panel::Footer, frame.buffer_mut(), footer_area);
             draw_footer(frame, app, footer_area);
@@ -204,6 +206,19 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 
     draw_overlays(frame, app, full);
+}
+
+thread_local! {
+    static TEXT_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Режим Winamp: у песен в списках нет картинок, только текст.
+pub fn set_text_only(on: bool) {
+    TEXT_ONLY.with(|flag| flag.set(on));
+}
+
+pub fn text_only() -> bool {
+    TEXT_ONLY.with(std::cell::Cell::get)
 }
 
 static BASIC_COLORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

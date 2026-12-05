@@ -1,5 +1,6 @@
-//! Весь экран в виде Winamp: главное окно из деталей скина, под ним — на месте
-//! нижней половины эквалайзера, которого в плеере нет, — окно плейлиста. Рамки окон собираются из `pledit.bmp`
+//! Весь экран в виде Winamp: главное окно из деталей скина, под ним продолжение
+//! картинки скина (верх `eqmain.bmp`, без самого эквалайзера), ниже — окно
+//! плейлиста. Рамки окон собираются из `pledit.bmp`
 //! (углы, полосы заголовка и низа, боковины, ползунок прокрутки, кнопки ADD/REM/
 //! SEL/MISC и LIST), а внутри — обычные списки, поиск и вкладки плеера, текстом
 //! терминала в цветах `pledit.txt`: кириллица и всё управление сохраняются.
@@ -23,8 +24,9 @@ const TOP: u32 = 20;
 const BOTTOM: u32 = 38;
 const LEFT: u32 = 12;
 const RIGHT: u32 = 20;
-/// Промежуток над плейлистом — половина окна эквалайзера (116), в пикселях скина.
-const EQ_SHOWN: u32 = 58;
+/// Сколько картинки под главным окном видно над плейлистом (из 116 пикселей окна
+/// эквалайзера), в пикселях скина.
+const EQ_SHOWN: u32 = 87;
 
 /// Что меняется в рамке: от этого зависит, когда её пересобирать.
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -45,11 +47,10 @@ thread_local! {
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect, sprites: &Sprites) {
     let cell = app.graphics.caps().cell().unwrap_or((8, 16));
     let (cw, ch) = (f32::from(cell.0.max(1)), f32::from(cell.1.max(1)));
-    // Как в Winamp: главное окно, под ним плейлист той же ширины на месте нижней
-    // половины эквалайзера (эквалайзера нет; над плейлистом виден фон). Столбец по
-    // центру; главное окно и промежуток занимают до 55% высоты.
+    // Как в Winamp: главное окно, под ним продолжение картинки скина и плейлист той
+    // же ширины. Столбец по центру; главное окно и картинка занимают до 62% высоты.
     let max_w = f32::from(area.width) * cw;
-    let max_h = f32::from(area.height) * ch * 0.55;
+    let max_h = f32::from(area.height) * ch * 0.62;
     let shown = winamp_player::HEIGHT + EQ_SHOWN;
     let mut scale = (max_w / winamp_player::WIDTH as f32).min(max_h / shown as f32);
     if scale >= 1.0 {
@@ -61,9 +62,13 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect, sprites: &Sprites) {
     let x = area.x + (area.width - cols) / 2;
     let main = Rect::new(x, area.y, cols, rows);
     winamp_player::draw(frame, app, main, sprites);
-    // Между окнами — пустое место, где у Winamp верхняя половина эквалайзера:
-    // там виден фон.
+    // Между окнами — продолжение картинки скина до самого плейлиста: художники
+    // рисуют её в `eqmain.bmp` под главным окном. Берётся только сама картинка.
     let gap = ((EQ_SHOWN as f32 * scale / ch).round() as u16).min(area.bottom() - main.bottom());
+    let below = Rect::new(x, main.bottom(), cols, gap);
+    if !below.is_empty() && sprites.has("eqmain") {
+        draw_backdrop(frame, app, sprites, below, cell);
+    }
     let top = main.bottom() + gap;
     let playlist = Rect::new(x, top, cols, area.bottom() - top);
 
@@ -84,6 +89,51 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect, sprites: &Sprites) {
             list_pane::draw(frame, app, content);
         }
         theme::leave_panel();
+    }
+}
+
+/// Продолжение картинки скина под главным окном (верх `eqmain.bmp`).
+fn draw_backdrop(
+    frame: &mut Frame,
+    app: &mut App,
+    sprites: &Sprites,
+    rect: Rect,
+    cell: (u16, u16),
+) {
+    let mut picture = RgbaImage::new(winamp_player::WIDTH, EQ_SHOWN);
+    sprites.draw(
+        &mut picture,
+        "eqmain",
+        (0, 0, winamp_player::WIDTH, EQ_SHOWN),
+        (0, 0),
+    );
+    let (w, h) = (
+        u32::from(rect.width) * u32::from(cell.0.max(1)),
+        u32::from(rect.height) * u32::from(cell.1.max(1)),
+    );
+    let image = Arc::new(image::imageops::resize(
+        &picture,
+        w,
+        h,
+        image::imageops::FilterType::Nearest,
+    ));
+    let key = {
+        let mut hasher = std::hash::DefaultHasher::new();
+        ("backdrop", w, h).hash(&mut hasher);
+        theme::winamp_skin().hash(&mut hasher);
+        hasher.finish()
+    };
+    let ready = app.graphics.enabled()
+        && app.graphics.request(PlacementRequest {
+            surface: Surface::WinampPart(4),
+            rect,
+            texture_key: key,
+            source: RasterSource::Thumbnail(image.clone()),
+            mode: crate::core::types::CoverMode::StaticGlow,
+            angle: 0.0,
+        });
+    if !ready {
+        winamp_player::draw_half_blocks(frame, rect, &image);
     }
 }
 

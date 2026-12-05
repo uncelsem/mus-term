@@ -258,9 +258,19 @@ fn draw_action(
 fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
     let large = area.width >= 100 && area.height >= 21;
     let side = if large { LARGE_SIDE } else { SMALL_SIDE };
-    let columns = (area.width / 15).clamp(1, 5);
-    let slot = (area.width / columns).min(24);
-    let show_art = area.height >= 6 && slot > side;
+    let text_only = crate::ui::text_only();
+    // Без картинок (режим Winamp) — одна колонка, как строки плейлиста.
+    let columns = if text_only {
+        1
+    } else {
+        (area.width / 15).clamp(1, 5)
+    };
+    let slot = if text_only {
+        area.width
+    } else {
+        (area.width / columns).min(24)
+    };
+    let show_art = !text_only && area.height >= 6 && slot > side;
     let cover_height = if show_art { side / 2 } else { 0 };
     let card_height = cover_height + 2;
     let stride = card_height + u16::from(show_art);

@@ -29,13 +29,23 @@ pub struct GridLayout {
 pub fn layout(area: Rect) -> GridLayout {
     let large = area.width >= 54 && area.height >= 16;
     let side = if large { LARGE_SIDE } else { SMALL_SIDE };
-    let columns = (area.width / (side + 3)).clamp(1, 6);
-    let slot = (area.width / columns).min(26);
+    let text_only = crate::ui::text_only();
+    // Без картинок (режим Winamp) — одна колонка, как строки плейлиста.
+    let columns = if text_only {
+        1
+    } else {
+        (area.width / (side + 3)).clamp(1, 6)
+    };
+    let slot = if text_only {
+        area.width
+    } else {
+        (area.width / columns).min(26)
+    };
     GridLayout {
         columns: usize::from(columns),
         slot,
         side,
-        show_art: area.height >= 7 && slot > side,
+        show_art: !text_only && area.height >= 7 && slot > side,
         large,
     }
 }
