@@ -158,7 +158,7 @@ fn color(rgb: Rgb) -> Color {
 }
 
 /// Рисует картинку-фон скина под всем, у чего нет своего фона.
-pub fn paint(buffer: &mut Buffer, area: Rect) {
+pub fn paint(buffer: &mut Buffer, area: Rect, images: &[Rect]) {
     let Some((path, dim, fit)) = theme::wallpaper() else {
         return;
     };
@@ -191,7 +191,16 @@ pub fn paint(buffer: &mut Buffer, area: Rect) {
         let width = usize::from(area.width);
         for row in 0..area.height {
             for column in 0..area.width {
-                let Some(cell) = buffer.cell_mut((area.x + column, area.y + row)) else {
+                let position = (area.x + column, area.y + row);
+                // Под картинками (обложки) ничего не рисуем: иначе старая консоль
+                // Windows перерисовывает эти клетки поверх картинки.
+                if images
+                    .iter()
+                    .any(|r| r.contains(ratatui::layout::Position::new(position.0, position.1)))
+                {
+                    continue;
+                }
+                let Some(cell) = buffer.cell_mut(position) else {
                     continue;
                 };
                 let transparent = cell.bg == Color::Reset || Some(cell.bg) == window;
@@ -205,12 +214,23 @@ pub fn paint(buffer: &mut Buffer, area: Rect) {
                         .set_fg(color(top))
                         .set_bg(color(bottom));
                 } else {
+                    // Под текстом картинка темнее (или светлее у светлого фона окна),
+                    // а сам текст при нужде сдвигается к белому или чёрному: читается
+                    // на любой картинке.
                     let average = Rgb::new(
                         ((u16::from(top.r) + u16::from(bottom.r)) / 2) as u8,
                         ((u16::from(top.g) + u16::from(bottom.g)) / 2) as u8,
                         ((u16::from(top.b) + u16::from(bottom.b)) / 2) as u8,
                     );
-                    cell.set_bg(color(average));
+                    let under_text = darken(average, toward, 55);
+                    cell.set_bg(color(under_text));
+                    let fg = match cell.fg {
+                        Color::Reset => {
+                            theme::rgb_of(theme::text()).unwrap_or(Rgb::new(229, 229, 229))
+                        }
+                        other => theme::rgb_of(other).unwrap_or(Rgb::new(229, 229, 229)),
+                    };
+                    cell.set_fg(color(theme::readable_on(fg, under_text, 4.5)));
                 }
             }
         }
@@ -256,12 +276,12 @@ mod tests {
             Rect::new(4, 1, 2, 1),
             ratatui::style::Style::new().bg(Color::Blue),
         );
-        paint(&mut buffer, area);
+        paint(&mut buffer, area, &[]);
         theme::set(theme::Skin::terminal());
         let _ = std::fs::remove_file(&path);
 
         assert_eq!(buffer[(0, 0)].symbol(), "a");
-        assert_eq!(buffer[(0, 0)].bg, Color::Rgb(200, 100, 0));
+        assert_eq!(buffer[(0, 0)].bg, Color::Rgb(90, 45, 0));
         assert_eq!(buffer[(3, 0)].symbol(), "▀");
         assert_eq!(buffer[(3, 0)].fg, Color::Rgb(200, 100, 0));
         assert_eq!(buffer[(5, 1)].bg, Color::Blue);

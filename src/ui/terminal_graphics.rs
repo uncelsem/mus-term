@@ -72,6 +72,11 @@ impl TerminalCaps {
         }
     }
 
+    /// Размер ячейки в пикселях, если он известен.
+    pub fn cell(self) -> Option<(u16, u16)> {
+        self.cell
+    }
+
     pub fn protocol(self) -> GraphicsProtocol {
         self.protocol
     }
@@ -111,6 +116,8 @@ pub enum Surface {
     HandRight,
     Card(usize, usize),
     ScCard(usize),
+    /// Окно плеера, собранное из скина Winamp.
+    Winamp,
 }
 
 pub enum RasterSource {
@@ -541,7 +548,10 @@ impl GraphicsManager {
         };
         let previous = self.active.get(&request.surface);
         let same_cycle = ready.key.cycle() == cycle;
-        let cover = matches!(request.surface, Surface::Cover | Surface::Compact);
+        let cover = matches!(
+            request.surface,
+            Surface::Cover | Surface::Compact | Surface::Winamp
+        );
         let cover_transition = cover && previous.is_some_and(|p| p.rect == request.rect);
         // GDI растягивает кадр на любую область: пока считается кадр нового размера
         // или новой обложки, показываем прежний, а не пустое место.
@@ -631,6 +641,11 @@ impl GraphicsManager {
         }
         self.invalidated = false;
         Ok(clear)
+    }
+
+    /// Области, где в этом кадре стоят картинки: текст и фон под ними не рисуются.
+    pub fn placement_rects(&self) -> Vec<Rect> {
+        self.wanted.values().map(|p| p.rect).collect()
     }
 
     /// Картинки в старой консоли Windows, которые надо подновлять.

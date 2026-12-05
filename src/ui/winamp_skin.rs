@@ -1,8 +1,12 @@
 //! Классические скины Winamp (`.wsz`) из папки скинов. Скин — zip-архив с
-//! картинками BMP и текстовыми файлами: из `pledit.txt` берутся цвета списка,
-//! из `viscolor.txt` — цвета визуализатора, `main.bmp` становится картинкой-фоном.
+//! картинками BMP и текстовыми файлами. Берётся палитра: цвета списка из
+//! `pledit.txt`, цвета визуализатора из `viscolor.txt` и главные цвета картинки
+//! `main.bmp`. Саму картинку на фон не ставим: в ней нарисованы кнопки и ползунки
+//! Winamp, а растянутая на весь терминал она мешает читать. Все цвета проверяются
+//! на контраст, чтобы текст читался.
 
-use crate::ui::theme::{self, Skin, WallpaperFit};
+use crate::core::art::Rgb;
+use crate::ui::theme::{self, Skin};
 use ratatui::style::Color;
 use std::path::Path;
 
@@ -10,7 +14,7 @@ use std::path::Path;
 const MAX_ENTRY: usize = 16 * 1024 * 1024;
 
 /// Файлы архива: имя в нижнем регистре без папок и содержимое.
-fn unzip(data: &[u8]) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn unzip(data: &[u8]) -> Vec<(String, Vec<u8>)> {
     let u16_at = |at: usize| {
         data.get(at..at + 2)
             .map(|b| u16::from_le_bytes([b[0], b[1]]))
@@ -98,7 +102,7 @@ fn hex(raw: &str) -> Option<Color> {
 }
 
 /// Строки `r,g,b` из `viscolor.txt` (после чисел бывает комментарий).
-fn vis_colors(text: &str) -> Vec<Color> {
+pub(crate) fn vis_colors(text: &str) -> Vec<Color> {
     text.lines()
         .filter_map(|line| {
             let mut parts = line
@@ -111,15 +115,70 @@ fn vis_colors(text: &str) -> Vec<Color> {
         .collect()
 }
 
-fn mix(a: Color, b: Color, part_of_a: u16) -> Color {
-    match (theme::rgb_of(a), theme::rgb_of(b)) {
-        (Some(a), Some(b)) => {
-            let m = |x: u8, y: u8| {
-                ((u16::from(x) * part_of_a + u16::from(y) * (100 - part_of_a)) / 100) as u8
-            };
-            Color::Rgb(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b))
+fn mix_rgb(a: Rgb, b: Rgb, part_of_a: u16) -> Rgb {
+    let m =
+        |x: u8, y: u8| ((u16::from(x) * part_of_a + u16::from(y) * (100 - part_of_a)) / 100) as u8;
+    Rgb::new(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b))
+}
+
+/// Главные цвета картинки: самый тёмный, самый яркий и самый светлый из частых.
+#[derive(Clone, Copy, Debug)]
+struct Palette {
+    dark: Rgb,
+    accent: Rgb,
+    light: Rgb,
+}
+
+impl Palette {
+    fn of(image: &image::RgbaImage) -> Self {
+        // Цвета собираются в корзины по 16 оттенков на канал.
+        let mut buckets: std::collections::HashMap<(u8, u8, u8), (u64, u64, u64, u64)> =
+            std::collections::HashMap::new();
+        for pixel in image.pixels() {
+            let [r, g, b, _] = pixel.0;
+            let entry = buckets.entry((r >> 4, g >> 4, b >> 4)).or_default();
+            entry.0 += 1;
+            entry.1 += u64::from(r);
+            entry.2 += u64::from(g);
+            entry.3 += u64::from(b);
         }
-        _ => a,
+        let total = (image.width() * image.height()).max(1) as u64;
+        let colors: Vec<(u64, Rgb)> = buckets
+            .values()
+            .map(|&(n, r, g, b)| (n, Rgb::new((r / n) as u8, (g / n) as u8, (b / n) as u8)))
+            .collect();
+        let frequent = |share: u64| {
+            colors
+                .iter()
+                .filter(move |(n, _)| n * 1000 >= total * share)
+        };
+        let saturation = |c: Rgb| {
+            let max = c.r.max(c.g).max(c.b);
+            let min = c.r.min(c.g).min(c.b);
+            f32::from(max - min) / f32::from(max.max(1))
+        };
+        let by = |items: Vec<&(u64, Rgb)>, key: &dyn Fn(&(u64, Rgb)) -> f32| {
+            items
+                .into_iter()
+                .max_by(|a, b| key(a).total_cmp(&key(b)))
+                .map(|(_, c)| *c)
+        };
+        let dark = by(frequent(20).collect(), &|(_, c)| -theme::luminance(*c))
+            .unwrap_or(Rgb::new(12, 12, 16));
+        let light = by(frequent(5).collect(), &|(_, c)| theme::luminance(*c))
+            .unwrap_or(Rgb::new(230, 230, 230));
+        let accent = by(
+            frequent(5)
+                .filter(|(_, c)| (0.05..0.75).contains(&theme::luminance(*c)))
+                .collect(),
+            &|(n, c)| saturation(*c) * (*n as f32).sqrt(),
+        )
+        .unwrap_or(light);
+        Self {
+            dark,
+            accent,
+            light,
+        }
     }
 }
 
@@ -136,71 +195,91 @@ pub fn import(path: &Path) -> Option<Skin> {
     let stem = path.file_stem()?.to_string_lossy().into_owned();
     let mut skin = Skin::terminal();
     skin.name = format!("Winamp: {stem}");
-    let mut found = false;
 
-    if let Some(text) = file("pledit.txt") {
-        let text = String::from_utf8_lossy(text);
-        let value = |key: &str| {
-            text.lines().find_map(|line| {
-                let (k, v) = line.split_once('=')?;
-                k.trim().eq_ignore_ascii_case(key).then(|| hex(v)).flatten()
-            })
-        };
-        if let Some(normal) = value("Normal") {
-            skin.text = normal;
-            found = true;
-        }
-        if let Some(background) = value("NormalBG") {
-            skin.background = Some(background);
-        }
-        if let Some(current) = value("Current") {
-            skin.accent = current;
-            skin.accent_alt = current;
-            skin.accent_ytm = current;
-            skin.accent_sc = current;
-            skin.warning = current;
-        }
-        if let Some(selected) = value("SelectedBG") {
-            skin.selection = selected;
-            skin.placeholder = selected;
-        }
-        let background = skin.background.unwrap_or(Color::Black);
-        skin.muted = mix(skin.text, background, 70);
-        skin.dim = mix(skin.text, background, 45);
-        skin.line = mix(skin.text, background, 35);
+    // Цвета, как их задал автор скина.
+    let pledit = |key: &str| -> Option<Color> {
+        let text = String::from_utf8_lossy(file("pledit.txt")?).into_owned();
+        text.lines().find_map(|line| {
+            let (k, v) = line.split_once('=')?;
+            k.trim().eq_ignore_ascii_case(key).then(|| hex(v)).flatten()
+        })
+    };
+    let normal = pledit("Normal");
+    let current = pledit("Current");
+    let normal_bg = pledit("NormalBG");
+    let selected_bg = pledit("SelectedBG");
+    // Палитра картинки главного окна: тёмный фон, яркий акцент, светлый текст.
+    let palette = file("main.bmp")
+        .and_then(|bitmap| {
+            image::load_from_memory_with_format(bitmap, image::ImageFormat::Bmp).ok()
+        })
+        .map(|image| Palette::of(&image.into_rgba8()));
+    let vis = file("viscolor.txt")
+        .map(|text| vis_colors(&String::from_utf8_lossy(text)))
+        .filter(|colors| colors.len() >= 18);
+    if normal.is_none() && palette.is_none() && vis.is_none() {
+        return None;
     }
 
-    if let Some(text) = file("viscolor.txt") {
-        let colors = vis_colors(&String::from_utf8_lossy(text));
+    let rgb = |color: Option<Color>| color.and_then(theme::rgb_of);
+    let background = rgb(normal_bg)
+        .or(palette.map(|p| p.dark))
+        .unwrap_or(Rgb::new(12, 12, 16));
+    let accent_raw = rgb(current)
+        .or(palette.map(|p| p.accent))
+        .or(rgb(normal))
+        .unwrap_or(Rgb::new(79, 209, 197));
+    // Панели чуть светлее окна и в тон акцента — как рамки окон Winamp.
+    let panel = mix_rgb(accent_raw, background, 14);
+    let text = theme::readable_on(
+        rgb(normal)
+            .or(palette.map(|p| p.light))
+            .unwrap_or(Rgb::new(230, 230, 230)),
+        panel,
+        7.0,
+    );
+    let accent = theme::readable_on(accent_raw, panel, 4.5);
+    let muted = theme::readable_on(mix_rgb(text, panel, 72), panel, 4.5);
+    let dim = theme::readable_on(mix_rgb(text, panel, 45), panel, 2.6);
+    let line = theme::readable_on(mix_rgb(accent, panel, 40), panel, 1.8);
+    // Выделение: цвет скина, но текст на нём обязан читаться.
+    let selection = theme::readable_on(
+        rgb(selected_bg).unwrap_or(mix_rgb(accent_raw, background, 35)),
+        text,
+        4.5,
+    );
+    let c = |v: Rgb| Color::Rgb(v.r, v.g, v.b);
+    skin.background = Some(c(background));
+    skin.text = c(text);
+    skin.muted = c(muted);
+    skin.dim = c(dim);
+    skin.line = c(line);
+    skin.selection = c(selection);
+    skin.placeholder = c(mix_rgb(accent_raw, background, 25));
+    skin.accent = c(accent);
+    skin.accent_alt = c(accent);
+    skin.accent_ytm = c(accent);
+    skin.accent_sc = c(accent);
+    skin.warning = c(theme::readable_on(
+        palette.map_or(accent, |p| p.light),
+        panel,
+        4.5,
+    ));
+    skin.heart = c(accent);
+    skin.layout.frame = theme::WindowFrame::Rounded;
+    for which in [theme::Panel::Player, theme::Panel::List] {
+        skin.look.panels[which.index()].background = Some(c(panel));
+    }
+    // Окно плеера собирается из картинок самого скина (см. winamp_player).
+    skin.look.winamp = path
+        .strip_prefix(theme::skins_dir())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+    if let Some(colors) = vis {
         // 2–17 — столбики сверху вниз, 23 — пики.
-        if colors.len() >= 18 {
-            skin.look.visualizer = [Some(colors[17]), Some(colors[2]), colors.get(23).copied()];
-            found = true;
-        }
+        skin.look.visualizer = [Some(colors[17]), Some(colors[2]), colors.get(23).copied()];
     }
-
-    if let Some(bitmap) = file("main.bmp") {
-        let dir = theme::skins_dir().join("images");
-        let target = dir.join(format!("{stem}-main.png"));
-        let fresh = std::fs::metadata(&target)
-            .and_then(|t| Ok(t.modified()? >= std::fs::metadata(path)?.modified()?))
-            .unwrap_or(false);
-        let saved = fresh
-            || image::load_from_memory_with_format(bitmap, image::ImageFormat::Bmp)
-                .ok()
-                .and_then(|image| {
-                    std::fs::create_dir_all(&dir).ok()?;
-                    image.save(&target).ok()
-                })
-                .is_some();
-        if saved {
-            skin.look.wallpaper = format!("images/{stem}-main.png");
-            skin.look.wallpaper_fit = WallpaperFit::Cover;
-            skin.look.wallpaper_dim = 45;
-            found = true;
-        }
-    }
-    found.then_some(skin)
+    Some(skin)
 }
 
 #[cfg(test)]

@@ -671,7 +671,10 @@ impl App {
             && (self.config.cover_mode != CoverMode::StaticGlow
                 || self.config.visualizer_mode != VisualizerMode::Off);
         let settling = moving_art && self.last_playing.elapsed().as_millis() < 1_500;
+        // Окно Winamp показывает живой спектр и бегущую строку.
+        let winamp = playing && !self.showing_ytm() && crate::ui::winamp_player::active().is_some();
         let ms = if self.volume_drag.is_some()
+            || winamp
             || (!self.showing_ytm() && self.cover.is_animating())
             || (playing && moving_art)
             || settling

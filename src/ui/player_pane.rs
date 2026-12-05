@@ -12,6 +12,26 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
+    // Скин Winamp: окно плеера собирается из его деталей, под ним — обложка.
+    if let Some(sprites) = crate::ui::winamp_player::active() {
+        let buttons = cover_pane::mode_buttons(app, "Tab:вид".into());
+        let modes_height = cover_pane::mode_bar_height(&buttons, area.width);
+        let [modes, rest] =
+            Layout::vertical([Constraint::Length(modes_height), Constraint::Min(0)]).areas(area);
+        cover_pane::draw_mode_bar(frame, app, modes, &buttons);
+        let window = crate::ui::winamp_player::draw(frame, app, rest, &sprites);
+        let below = Rect {
+            y: window.bottom().saturating_add(1),
+            height: rest
+                .bottom()
+                .saturating_sub(window.bottom().saturating_add(1)),
+            ..rest
+        };
+        if below.height >= 6 {
+            cover_pane::draw(frame, app, below);
+        }
+        return;
+    }
     let buttons = cover_pane::mode_buttons(app, "Tab:вид".into());
     let modes_height = cover_pane::mode_bar_height(&buttons, area.width);
     let spacer = u16::from(area.height >= 24);

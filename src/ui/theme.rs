@@ -144,6 +144,9 @@ pub struct SkinLook {
     pub panels: [PanelColors; Panel::COUNT],
     /// Цвета визуализатора: низ, верх и пики; `None` — цвета обложки.
     pub visualizer: [Option<Color>; 3],
+    /// Скин Winamp (`.wsz`, путь от папки скинов), из картинок которого собирается
+    /// окно плеера; пусто — обычный плеер.
+    pub winamp: String,
 }
 
 impl Default for SkinLook {
@@ -154,6 +157,7 @@ impl Default for SkinLook {
             wallpaper_fit: WallpaperFit::Cover,
             panels: [PanelColors::default(); Panel::COUNT],
             visualizer: [None; 3],
+            winamp: String::new(),
         }
     }
 }
@@ -488,6 +492,7 @@ struct SkinFile {
     wallpaper: WallpaperFile,
     panels: std::collections::BTreeMap<String, PanelFile>,
     visualizer: VisualizerFile,
+    winamp: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -659,6 +664,7 @@ pub fn parse_skin(json: &str, fallback_name: &str) -> Option<Skin> {
     }
     let v = file.visualizer;
     look.visualizer = [color(v.low), color(v.high), color(v.peak)];
+    look.winamp = file.winamp.unwrap_or_default().trim().to_owned();
     Some(skin)
 }
 
@@ -760,6 +766,9 @@ pub fn to_json(skin: &Skin) -> String {
     }
     if !visualizer.is_empty() {
         root["visualizer"] = visualizer.into();
+    }
+    if !look.winamp.is_empty() {
+        root["winamp"] = look.winamp.clone().into();
     }
     serde_json::to_string_pretty(&root).unwrap_or_default()
 }
@@ -936,6 +945,22 @@ pub fn visualizer_peak() -> Option<Color> {
     with(|s| s.look.visualizer[2])
 }
 
+/// Скин Winamp, из которого собирается окно плеера.
+pub fn winamp_skin() -> Option<PathBuf> {
+    with(|s| {
+        let raw = &s.look.winamp;
+        if raw.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(raw);
+        Some(if path.is_absolute() {
+            path
+        } else {
+            skins_dir().join(path)
+        })
+    })
+}
+
 /// Картинка-фон, её затемнение и способ заполнения.
 pub fn wallpaper() -> Option<(PathBuf, u8, WallpaperFit)> {
     if PLAIN.with(std::cell::Cell::get) {
@@ -955,6 +980,56 @@ pub fn wallpaper() -> Option<(PathBuf, u8, WallpaperFit)> {
         };
         Some((path, look.wallpaper_dim, look.wallpaper_fit))
     })
+}
+
+/// Относительная яркость цвета (WCAG), 0–1.
+pub fn luminance(c: crate::core::art::Rgb) -> f32 {
+    let channel = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.039_28 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+}
+
+/// Контраст двух цветов (WCAG): 1 — одинаковые, 21 — чёрный и белый.
+pub fn contrast(a: crate::core::art::Rgb, b: crate::core::art::Rgb) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Цвет `fg`, сдвинутый к белому или чёрному (что дальше от фона), пока его
+/// контраст с `bg` не станет не меньше `min`: текст должен читаться.
+pub fn readable_on(
+    fg: crate::core::art::Rgb,
+    bg: crate::core::art::Rgb,
+    min: f32,
+) -> crate::core::art::Rgb {
+    use crate::core::art::Rgb;
+    if contrast(fg, bg) >= min {
+        return fg;
+    }
+    let target = if luminance(bg) > 0.18 {
+        Rgb::BLACK
+    } else {
+        Rgb::new(255, 255, 255)
+    };
+    let mut result = fg;
+    for step in 1..=10u16 {
+        let mix = |c: u8, t: u8| ((u16::from(c) * (10 - step) + u16::from(t) * step) / 10) as u8;
+        result = Rgb::new(
+            mix(fg.r, target.r),
+            mix(fg.g, target.g),
+            mix(fg.b, target.b),
+        );
+        if contrast(result, bg) >= min {
+            break;
+        }
+    }
+    result
 }
 
 /// RGB-значение цвета; именованные цвета терминала — по стандартной палитре xterm.

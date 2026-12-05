@@ -16,6 +16,7 @@ pub mod terminal_graphics;
 pub mod text_input;
 pub mod theme;
 pub mod wallpaper;
+pub mod winamp_player;
 pub mod winamp_skin;
 mod ytm_account;
 mod ytm_view;
@@ -179,7 +180,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 
     // Картинка-фон скина ложится под всё, у чего нет своего фона; окна поверх — без неё.
-    wallpaper::paint(frame.buffer_mut(), full);
+    let images = app.graphics.placement_rects();
+    wallpaper::paint(frame.buffer_mut(), full, &images);
 
     let area = full;
     if app.ytm.account.dialog.is_some() {
