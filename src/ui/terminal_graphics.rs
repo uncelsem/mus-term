@@ -599,9 +599,7 @@ impl GraphicsManager {
                 })
                 .map(|(_, placement)| placement.rect)
                 .collect();
-            // Картинки в своём окне исчезают сами, консоль перерисовывать не нужно.
-            if let (false, true, Some(cell)) = (stale.is_empty(), overlay::failed(), self.caps.cell)
-            {
+            if let (false, Some(cell)) = (stale.is_empty(), self.caps.cell) {
                 let keep: Vec<Rect> = self.wanted.values().map(|p| p.rect).collect();
                 gdi::repaint(&stale, &keep, cell);
             }
@@ -635,6 +633,30 @@ impl GraphicsManager {
         Ok(clear)
     }
 
+    /// Картинки в старой консоли Windows, которые надо подновлять.
+    pub fn gdi_active(&self) -> bool {
+        self.caps.protocol == GraphicsProtocol::Gdi && !self.active.is_empty()
+    }
+
+    /// Рисует готовые картинки в окно старой консоли ещё раз. Консоль перерисовывает
+    /// свой текст в отдельном потоке и может стереть картинку уже после вывода кадра:
+    /// повторный вывод сразу возвращает её на место.
+    pub fn gdi_reblit(&self) {
+        let Some(cell) = self.caps.cell else {
+            return;
+        };
+        if self.caps.protocol != GraphicsProtocol::Gdi {
+            return;
+        }
+        for (surface, placement) in &self.active {
+            if let Some((_, size, pixels)) = self.scaled.get(surface) {
+                gdi::blit(placement.rect, cell, *size, pixels);
+            } else if let Some(ready) = self.surfaces.get(surface).and_then(|s| s.ready.as_ref()) {
+                gdi::blit(placement.rect, cell, ready.key.size, &ready.data);
+            }
+        }
+    }
+
     pub fn present(&mut self, mut writer: impl Write) -> io::Result<()> {
         if self.caps.protocol == GraphicsProtocol::Gdi {
             // Консоль сама перерисовывает текст и может затереть картинку:
@@ -643,10 +665,8 @@ impl GraphicsManager {
             if let Some(cell) = self.caps.cell {
                 self.scaled
                     .retain(|surface, _| self.wanted.contains_key(surface));
-                let mut content = std::hash::DefaultHasher::new();
-                // Сначала увеличиваем кадры до размера области (Windows сама растянула бы
-                // их лесенкой), потом выводим все разом.
-                let mut plain = Vec::new();
+                // Растягивая картинку, Windows повторяет пиксели, и крупная обложка
+                // выходит лесенкой. Увеличиваем сами, с плавной интерполяцией.
                 for (surface, placement) in &self.wanted {
                     let Some(ready) = self.surfaces.get(surface).and_then(|s| s.ready.as_ref())
                     else {
@@ -656,7 +676,6 @@ impl GraphicsManager {
                         u32::from(placement.rect.width) * u32::from(cell.0),
                         u32::from(placement.rect.height) * u32::from(cell.1),
                     );
-                    std::hash::Hash::hash(&(placement.rect, ready.serial, dest), &mut content);
                     if dest.0 > ready.key.size.0 || dest.1 > ready.key.size.1 {
                         let entry = self
                             .scaled
@@ -669,38 +688,11 @@ impl GraphicsManager {
                         }
                     } else {
                         self.scaled.remove(surface);
-                        plain.push((*surface, placement.rect, ready.key.size));
-                    }
-                }
-                let mut images: Vec<overlay::Image> = Vec::new();
-                for (surface, placement) in &self.wanted {
-                    if let Some((_, size, pixels)) = self.scaled.get(surface) {
-                        images.push(overlay::Image {
-                            rect: placement.rect,
-                            size: *size,
-                            pixels,
-                        });
-                    }
-                }
-                for (surface, rect, size) in plain {
-                    if let Some(ready) = self.surfaces.get(&surface).and_then(|s| s.ready.as_ref())
-                    {
-                        images.push(overlay::Image {
-                            rect,
-                            size,
-                            pixels: &ready.data,
-                        });
-                    }
-                }
-                let content = std::hash::Hasher::finish(&content) ^ images.len() as u64;
-                if !overlay::present(&images, cell, content) {
-                    // Консоль может затереть картинку: выводим её на каждом кадре.
-                    for image in &images {
-                        gdi::blit(image.rect, cell, image.size, image.pixels);
                     }
                 }
             }
             self.active.clone_from(&self.wanted);
+            self.gdi_reblit();
             return Ok(());
         }
         let mut changed = self
@@ -733,7 +725,6 @@ impl GraphicsManager {
     }
 
     pub fn cleanup(&mut self, mut writer: impl Write) -> io::Result<()> {
-        overlay::shutdown();
         self.invalidate();
         if self.prepare_output(&mut writer)? {
             writer.write_all(b"\x1b[2J")?;
@@ -899,342 +890,6 @@ mod gdi {
             ReleaseDC(window, dc);
         }
     }
-}
-
-/// Прозрачное окно поверх старой консоли. Консоль перерисовывает свой текст в
-/// отдельном потоке и стирает всё, что нарисовано прямо в её окне, — отсюда мигание.
-/// Своё окно консоль не трогает: картинки лежат на нём и не мигают.
-#[cfg(windows)]
-mod overlay {
-    use ratatui::layout::Rect;
-    use std::cell::RefCell;
-    use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
-    use windows_sys::Win32::Graphics::Gdi::{
-        AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-        ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-        DeleteObject, HBITMAP, HDC, SelectObject,
-    };
-    use windows_sys::Win32::System::Console::GetConsoleWindow;
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GW_HWNDPREV,
-        GetClientRect, GetWindow, HWND_TOP, IsIconic, IsWindowVisible, MSG, PM_REMOVE,
-        PeekMessageW, RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-        SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA,
-        UpdateLayeredWindow, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TRANSPARENT, WS_POPUP,
-    };
-
-    pub(super) struct Image<'a> {
-        pub rect: Rect,
-        pub size: (u32, u32),
-        pub pixels: &'a [u8],
-    }
-
-    struct Window {
-        hwnd: HWND,
-        dc: HDC,
-        bitmap: HBITMAP,
-        bits: *mut u8,
-        size: (i32, i32),
-        origin: (i32, i32),
-        content: u64,
-        visible: bool,
-    }
-
-    enum Slot {
-        Untried,
-        Failed,
-        Ready(Window),
-    }
-
-    thread_local! {
-        static SLOT: RefCell<Slot> = const { RefCell::new(Slot::Untried) };
-    }
-
-    /// Окно не получилось (или сломалось): картинки рисуются прямо в консоль.
-    pub(super) fn failed() -> bool {
-        SLOT.with(|slot| matches!(*slot.borrow(), Slot::Failed))
-    }
-
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    unsafe fn create() -> Option<Window> {
-        unsafe {
-            let instance = GetModuleHandleW(std::ptr::null());
-            let class = wide("MusTermImages");
-            let info = WNDCLASSEXW {
-                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(DefWindowProcW),
-                hInstance: instance,
-                lpszClassName: class.as_ptr(),
-                ..Default::default()
-            };
-            // Повторная регистрация того же класса не мешает созданию окна.
-            RegisterClassExW(&info);
-            let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                class.as_ptr(),
-                std::ptr::null(),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                instance,
-                std::ptr::null(),
-            );
-            if hwnd.is_null() {
-                return None;
-            }
-            let dc = CreateCompatibleDC(std::ptr::null_mut());
-            if dc.is_null() {
-                DestroyWindow(hwnd);
-                return None;
-            }
-            Some(Window {
-                hwnd,
-                dc,
-                bitmap: std::ptr::null_mut(),
-                bits: std::ptr::null_mut(),
-                size: (0, 0),
-                origin: (i32::MIN, i32::MIN),
-                content: 0,
-                visible: false,
-            })
-        }
-    }
-
-    impl Window {
-        unsafe fn resize(&mut self, size: (i32, i32)) -> bool {
-            unsafe {
-                let info = BITMAPINFO {
-                    bmiHeader: BITMAPINFOHEADER {
-                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                        biWidth: size.0,
-                        biHeight: -size.1,
-                        biPlanes: 1,
-                        biBitCount: 32,
-                        biCompression: BI_RGB,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                };
-                let mut bits = std::ptr::null_mut();
-                let bitmap = CreateDIBSection(
-                    self.dc,
-                    &info,
-                    DIB_RGB_COLORS,
-                    &mut bits,
-                    std::ptr::null_mut(),
-                    0,
-                );
-                if bitmap.is_null() || bits.is_null() {
-                    return false;
-                }
-                SelectObject(self.dc, bitmap);
-                if !self.bitmap.is_null() {
-                    DeleteObject(self.bitmap);
-                }
-                self.bitmap = bitmap;
-                self.bits = bits.cast();
-                self.size = size;
-                self.content = 0;
-                true
-            }
-        }
-
-        fn hide(&mut self) {
-            if self.visible {
-                unsafe { ShowWindow(self.hwnd, SW_HIDE) };
-                self.visible = false;
-            }
-        }
-
-        /// Рисует картинки; false — окно сломалось и пора вернуться к старому способу.
-        unsafe fn show(
-            &mut self,
-            console: HWND,
-            images: &[Image],
-            cell: (u16, u16),
-            content: u64,
-        ) -> bool {
-            unsafe {
-                let mut client = RECT::default();
-                if GetClientRect(console, &mut client) == 0 {
-                    return true;
-                }
-                let size = (client.right - client.left, client.bottom - client.top);
-                if size.0 <= 0 || size.1 <= 0 {
-                    self.hide();
-                    return true;
-                }
-                let mut origin = POINT { x: 0, y: 0 };
-                ClientToScreen(console, &mut origin);
-                if size != self.size && !self.resize(size) {
-                    return false;
-                }
-                let content = content ^ ((size.0 as u64) << 32 | size.1 as u64);
-                let redraw = content != self.content;
-                if redraw {
-                    let (width, height) = (size.0 as usize, size.1 as usize);
-                    let canvas = std::slice::from_raw_parts_mut(self.bits, width * height * 4);
-                    // Пустые места полностью прозрачны: под ними виден текст консоли.
-                    canvas.fill(0);
-                    for image in images {
-                        let x = usize::from(image.rect.x) * usize::from(cell.0);
-                        let y = usize::from(image.rect.y) * usize::from(cell.1);
-                        let (w, h) = (image.size.0 as usize, image.size.1 as usize);
-                        if image.pixels.len() < w * h * 4 || x >= width || y >= height {
-                            continue;
-                        }
-                        let visible_w = w.min(width - x);
-                        for row in 0..h.min(height - y) {
-                            let from = &image.pixels[row * w * 4..(row * w + visible_w) * 4];
-                            let start = ((y + row) * width + x) * 4;
-                            let to = &mut canvas[start..start + visible_w * 4];
-                            to.copy_from_slice(from);
-                            for pixel in to.chunks_exact_mut(4) {
-                                pixel[3] = 255;
-                            }
-                        }
-                    }
-                }
-                let moved = (origin.x, origin.y) != self.origin;
-                if redraw || moved || !self.visible {
-                    let blend = BLENDFUNCTION {
-                        BlendOp: AC_SRC_OVER as u8,
-                        BlendFlags: 0,
-                        SourceConstantAlpha: 255,
-                        AlphaFormat: AC_SRC_ALPHA as u8,
-                    };
-                    let source = POINT { x: 0, y: 0 };
-                    let extent = SIZE {
-                        cx: size.0,
-                        cy: size.1,
-                    };
-                    if UpdateLayeredWindow(
-                        self.hwnd,
-                        std::ptr::null_mut(),
-                        &origin,
-                        &extent,
-                        self.dc,
-                        &source,
-                        0,
-                        &blend,
-                        ULW_ALPHA,
-                    ) == 0
-                    {
-                        return false;
-                    }
-                    self.content = content;
-                    self.origin = (origin.x, origin.y);
-                }
-                // Держим окно прямо над консолью: выше неё, но под чужими окнами.
-                let above = GetWindow(console, GW_HWNDPREV);
-                if !self.visible || above != self.hwnd {
-                    let after = if above.is_null() { HWND_TOP } else { above };
-                    SetWindowPos(
-                        self.hwnd,
-                        after,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE
-                            | SWP_NOSIZE
-                            | SWP_NOACTIVATE
-                            | SWP_NOOWNERZORDER
-                            | SWP_SHOWWINDOW,
-                    );
-                    self.visible = true;
-                }
-                true
-            }
-        }
-
-        fn destroy(&mut self) {
-            unsafe {
-                DestroyWindow(self.hwnd);
-                DeleteDC(self.dc);
-                if !self.bitmap.is_null() {
-                    DeleteObject(self.bitmap);
-                }
-            }
-        }
-    }
-
-    /// Выводит картинки в своё окно. false — окна нет, рисовать надо прямо в консоль.
-    pub(super) fn present(images: &[Image], cell: (u16, u16), content: u64) -> bool {
-        SLOT.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            if matches!(*slot, Slot::Untried) {
-                *slot = match unsafe { create() } {
-                    Some(window) => Slot::Ready(window),
-                    None => Slot::Failed,
-                };
-            }
-            let Slot::Ready(window) = &mut *slot else {
-                return false;
-            };
-            unsafe {
-                let mut message = MSG::default();
-                while PeekMessageW(&mut message, window.hwnd, 0, 0, PM_REMOVE) != 0 {
-                    TranslateMessage(&message);
-                    DispatchMessageW(&message);
-                }
-                let console = GetConsoleWindow();
-                if console.is_null() {
-                    window.destroy();
-                    *slot = Slot::Failed;
-                    return false;
-                }
-                if images.is_empty() || IsIconic(console) != 0 || IsWindowVisible(console) == 0 {
-                    window.hide();
-                    return true;
-                }
-                if !window.show(console, images, cell, content) {
-                    window.destroy();
-                    *slot = Slot::Failed;
-                    return false;
-                }
-            }
-            true
-        })
-    }
-
-    pub(super) fn shutdown() {
-        SLOT.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            if let Slot::Ready(window) = &mut *slot {
-                window.destroy();
-                *slot = Slot::Untried;
-            }
-        });
-    }
-}
-
-#[cfg(not(windows))]
-mod overlay {
-    pub(super) struct Image<'a> {
-        pub rect: ratatui::layout::Rect,
-        pub size: (u32, u32),
-        pub pixels: &'a [u8],
-    }
-
-    pub(super) fn failed() -> bool {
-        true
-    }
-
-    pub(super) fn present(_images: &[Image], _cell: (u16, u16), _content: u64) -> bool {
-        false
-    }
-
-    pub(super) fn shutdown() {}
 }
 
 #[cfg(not(windows))]

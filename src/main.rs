@@ -6,6 +6,7 @@ mod ui;
 use app::App;
 use crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event,
 };
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -93,6 +94,79 @@ fn clear_screen<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>) -> Res
     Ok(())
 }
 
+/// Текст, если все события — обычные напечатанные символы (отпускания клавиш не в счёт).
+fn typed_chars(events: &[Event]) -> Option<String> {
+    use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
+    let mut text = String::new();
+    for event in events {
+        let Event::Key(key) = event else {
+            return None;
+        };
+        if key.kind == KeyEventKind::Release {
+            continue;
+        }
+        let KeyCode::Char(c) = key.code else {
+            return None;
+        };
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return None;
+        }
+        text.push(c);
+    }
+    Some(text)
+}
+
+/// Старая консоль Windows вставляет путь перетащенного файла не вставкой, а как
+/// быстро напечатанные символы — плеер принял бы их за горячие клавиши. Пачка
+/// символов, похожая на путь к файлу, превращается в обычную вставку.
+fn typed_paste(events: Vec<Event>) -> Vec<Event> {
+    if let Some(text) = typed_chars(&events) {
+        let path = text.trim().trim_matches('"');
+        let looks_like_path = path.chars().count() >= 5
+            && (path.contains('\\') || path.starts_with('/'))
+            && path
+                .rsplit(['/', '\\'])
+                .next()
+                .is_some_and(|name| name.contains('.'));
+        if looks_like_path {
+            return vec![Event::Paste(text)];
+        }
+    }
+    events
+}
+
+/// Ждёт ввода до `timeout`. В старой консоли Windows картинки рисуются прямо в её
+/// окно, а консоль перерисовывает текст в своём потоке чуть позже и стирает их.
+/// Поэтому сразу после кадра картинки подновляются каждые несколько миллисекунд:
+/// стёртое место возвращается раньше, чем глаз заметит мигание.
+fn wait_for_input(app: &mut App, timeout: Duration) -> io::Result<bool> {
+    if !app.graphics.gdi_active() {
+        return event::poll(timeout);
+    }
+    const STEP: Duration = Duration::from_millis(4);
+    const WINDOW: Duration = Duration::from_millis(80);
+    let start = Instant::now();
+    loop {
+        let waited = start.elapsed();
+        if waited >= timeout {
+            return Ok(false);
+        }
+        let left = timeout - waited;
+        let slice = if waited < WINDOW {
+            STEP.min(left)
+        } else {
+            left
+        };
+        if event::poll(slice)? {
+            return Ok(true);
+        }
+        app.graphics.gdi_reblit();
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     tune_allocator();
     alsa_fallback_config();
@@ -158,13 +232,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let elapsed = now.elapsed();
             // Частота кадров зависит от того, движется ли что-то на экране.
             let timeout = app.frame_interval().saturating_sub(elapsed);
-            if event::poll(timeout)? {
-                let evt = event::read()?;
-                ui::input::handle_event(&mut app, evt);
-                // Drain any queued input events in the same frame
+            if wait_for_input(&mut app, timeout)? {
+                // Все события, что уже пришли, обрабатываются в этом же кадре.
+                let mut events = vec![event::read()?];
                 while event::poll(Duration::ZERO)? {
-                    let next = event::read()?;
-                    ui::input::handle_event(&mut app, next);
+                    events.push(event::read()?);
+                }
+                if typed_chars(&events).is_some_and(|text| text.chars().count() >= 3) {
+                    // Строка печатается консолью быстро, но не мгновенно: дождёмся конца.
+                    while event::poll(Duration::from_millis(20))? {
+                        events.push(event::read()?);
+                    }
+                }
+                for evt in typed_paste(events) {
+                    ui::input::handle_event(&mut app, evt);
                     if app.should_quit {
                         break;
                     }
@@ -186,4 +267,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     res?;
     cleanup?;
     Ok(())
+}
+
+#[cfg(test)]
+mod typed_paste_tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+    fn typed(text: &str) -> Vec<Event> {
+        text.chars()
+            .flat_map(|c| {
+                let press = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+                let mut release = press;
+                release.kind = KeyEventKind::Release;
+                [Event::Key(press), Event::Key(release)]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_dropped_file_path_becomes_a_paste_but_hotkeys_stay_keys() {
+        let dropped = typed(r#""C:\Users\me\Skins\Big Bento.wsz""#);
+        assert!(matches!(
+            typed_paste(dropped).as_slice(),
+            [Event::Paste(text)] if text.ends_with(".wsz\"")
+        ));
+        assert_eq!(typed_paste(typed("/home/me/a.wsz")).len(), 1);
+        assert_eq!(typed_paste(typed("jjk")).len(), 6);
+        assert_eq!(typed_paste(typed("hello world")).len(), 22);
+    }
 }
