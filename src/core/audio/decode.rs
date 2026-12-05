@@ -208,10 +208,12 @@ impl TrackDecoder {
         {
             let chunk = 512usize;
             let sinc_params = SincInterpolationParameters {
-                sinc_len: 128,
-                f_cutoff: 0.925,
-                interpolation: SincInterpolationType::Cubic,
-                oversampling_factor: 128,
+                // 64 точки с линейной интерполяцией вдвое дешевле 128 с кубической,
+                // а подавление алиасинга остаётся далеко за пределами слышимого.
+                sinc_len: 64,
+                f_cutoff: 0.91,
+                interpolation: SincInterpolationType::Linear,
+                oversampling_factor: 256,
                 window: WindowFunction::BlackmanHarris2,
             };
             let ratio = out_rate as f64 / src_rate as f64;
