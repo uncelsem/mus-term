@@ -8,7 +8,7 @@ use crate::ui::terminal_graphics::Surface;
 use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -29,7 +29,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         Constraint::Length(11),
     ])
     .split(rows[1]);
-    let muted = Style::new().fg(theme::MUTED);
+    let muted = Style::new().fg(theme::muted());
     let show_cover = app.config.glyph_palette == GlyphPalette::Pixel
         && app.current_track().is_some()
         && cols[0].width == 4
@@ -40,7 +40,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         rows[0]
     };
     frame.render_widget(
-        Paragraph::new("─".repeat(usize::from(divider.width))).style(Style::new().fg(theme::LINE)),
+        Paragraph::new(theme::rule(usize::from(divider.width)))
+            .style(Style::new().fg(theme::line())),
         divider,
     );
     if show_cover {
@@ -66,7 +67,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         }
     } else {
         frame.render_widget(
-            Paragraph::new(" ♪ ").style(Style::new().fg(Color::LightRed).bg(theme::PLACEHOLDER)),
+            Paragraph::new(" ♪ ").style(Style::new().fg(theme::accent()).bg(theme::placeholder())),
             cols[0],
         );
     }
@@ -122,8 +123,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     });
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled("━".repeat(filled), Style::new().fg(Color::LightRed)),
-            Span::styled("─".repeat(width - filled), muted),
+            Span::styled(theme::bar_fill(filled), Style::new().fg(theme::accent())),
+            Span::styled(theme::bar_empty(width - filled), muted),
         ])),
         progress,
     );

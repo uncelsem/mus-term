@@ -7,7 +7,7 @@ use crate::ui::theme;
 use crate::ui::{cover_pane, list_pane};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -58,7 +58,7 @@ fn draw_track_info(frame: &mut Frame, app: &mut App, artist_area: Rect, title_ar
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             artist,
-            Style::default().fg(theme::MUTED),
+            Style::default().fg(theme::muted()),
         )))
         .alignment(Alignment::Center),
         artist_area,
@@ -67,12 +67,12 @@ fn draw_track_info(frame: &mut Frame, app: &mut App, artist_area: Rect, title_ar
     let mut spans = vec![Span::styled(
         title,
         Style::default()
-            .fg(theme::TEXT)
+            .fg(theme::text())
             .add_modifier(Modifier::BOLD),
     )];
     if !badge.is_empty() {
         spans.push(Span::raw("  "));
-        spans.push(Span::styled(badge, Style::default().fg(theme::MUTED)));
+        spans.push(Span::styled(badge, Style::default().fg(theme::muted())));
     }
     let Some((glyph, heart_style)) = heart else {
         frame.render_widget(
@@ -133,9 +133,9 @@ fn draw_controls(frame: &mut Frame, app: &mut App, btn_area: Rect, aux_area: Rec
     app.hitboxes.add(btns[7], HitAction::Next);
     app.hitboxes.add(btns[9], HitAction::Forward10);
 
-    let normal = Style::default().fg(theme::TEXT);
+    let normal = Style::default().fg(theme::text());
     let primary = Style::default()
-        .fg(theme::TEXT)
+        .fg(theme::text())
         .add_modifier(Modifier::BOLD);
 
     frame.render_widget(
@@ -190,13 +190,13 @@ pub fn aux_controls_width(icons: &ControlIcons) -> u16 {
 pub fn volume_bar(width: u16, volume: f32) -> Line<'static> {
     let width = usize::from(width.max(1));
     let knob = (volume.clamp(0.0, 1.0) * (width - 1) as f32).round() as usize;
-    let accent = Style::default().fg(Color::Cyan);
+    let accent = Style::default().fg(theme::accent());
     Line::from(vec![
-        Span::styled("━".repeat(knob), accent),
-        Span::styled("●", accent.add_modifier(Modifier::BOLD)),
+        Span::styled(theme::bar_fill(knob), accent),
+        Span::styled(theme::knob(), accent.add_modifier(Modifier::BOLD)),
         Span::styled(
-            "─".repeat(width - 1 - knob),
-            Style::default().fg(theme::LINE),
+            theme::bar_empty(width - 1 - knob),
+            Style::default().fg(theme::line()),
         ),
     ])
 }
@@ -251,9 +251,9 @@ pub fn draw_aux_controls(frame: &mut Frame, app: &mut App, aux_area: Rect, icons
         );
     }
 
-    let dim = Style::default().fg(theme::DIM);
+    let dim = Style::default().fg(theme::dim());
     let active = Style::default()
-        .fg(Color::Cyan)
+        .fg(theme::accent())
         .add_modifier(Modifier::BOLD);
 
     let shuf_style = if app.config.shuffle { active } else { dim };
@@ -277,7 +277,7 @@ pub fn draw_aux_controls(frame: &mut Frame, app: &mut App, aux_area: Rect, icons
     );
     frame.render_widget(
         Paragraph::new(icons.volume(vol_pct))
-            .style(Style::default().fg(theme::MUTED))
+            .style(Style::default().fg(theme::muted()))
             .alignment(Alignment::Center),
         aux[5],
     );
@@ -302,7 +302,7 @@ fn draw_progress(frame: &mut Frame, app: &mut App, area: Rect) {
 
     app.hitboxes.add(chunks[1], HitAction::Progress);
 
-    let time_style = Style::default().fg(theme::MUTED);
+    let time_style = Style::default().fg(theme::muted());
     frame.render_widget(Paragraph::new(left_txt).style(time_style), chunks[0]);
     frame.render_widget(Paragraph::new(right_txt).style(time_style), chunks[2]);
 
@@ -316,18 +316,18 @@ fn draw_progress(frame: &mut Frame, app: &mut App, area: Rect) {
         0.0
     };
     let knob = ((bar_w.saturating_sub(1)) as f64 * ratio).round() as usize;
-    let filled = "━".repeat(knob);
-    let rest = "─".repeat(bar_w.saturating_sub(knob + 1));
+    let filled = theme::bar_fill(knob);
+    let rest = theme::bar_empty(bar_w.saturating_sub(knob + 1));
 
     let line = Line::from(vec![
-        Span::styled(filled, Style::default().fg(theme::TEXT)),
+        Span::styled(filled, Style::default().fg(theme::text())),
         Span::styled(
-            "●",
+            theme::knob(),
             Style::default()
-                .fg(Color::Cyan)
+                .fg(theme::accent())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(rest, Style::default().fg(theme::LINE)),
+        Span::styled(rest, Style::default().fg(theme::line())),
     ]);
     frame.render_widget(Paragraph::new(line), chunks[1]);
 }

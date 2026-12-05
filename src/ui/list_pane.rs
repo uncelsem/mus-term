@@ -7,7 +7,7 @@ use crate::ui::icons::fit_cells;
 use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 use unicode_width::UnicodeWidthStr;
@@ -28,9 +28,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 
     draw_search_and_sort(frame, app, chunks[0]);
 
-    let divider = "─".repeat(chunks[1].width as usize);
+    let divider = theme::rule(chunks[1].width as usize);
     frame.render_widget(
-        Paragraph::new(divider).style(Style::default().fg(theme::LINE)),
+        Paragraph::new(divider).style(Style::default().fg(theme::line())),
         chunks[1],
     );
 
@@ -79,25 +79,25 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
             Span::styled(
                 "/ ",
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(theme::accent())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(before, Style::default().fg(theme::TEXT)),
-            Span::styled("▌", Style::default().fg(Color::Cyan)),
-            Span::styled(after, Style::default().fg(theme::TEXT)),
+            Span::styled(before, Style::default().fg(theme::text())),
+            Span::styled("▌", Style::default().fg(theme::accent())),
+            Span::styled(after, Style::default().fg(theme::text())),
         ])
     } else if field.as_str().is_empty() {
-        Line::from(Span::styled(placeholder, Style::default().fg(theme::DIM)))
+        Line::from(Span::styled(placeholder, Style::default().fg(theme::dim())))
     } else {
         Line::from(vec![
-            Span::styled("/ ", Style::default().fg(Color::Cyan)),
-            Span::styled(field.as_str(), Style::default().fg(theme::TEXT)),
+            Span::styled("/ ", Style::default().fg(theme::accent())),
+            Span::styled(field.as_str(), Style::default().fg(theme::text())),
         ])
     };
 
     frame.render_widget(Paragraph::new(search_line), chunks[0]);
     frame.render_widget(
-        Paragraph::new(right_hint).style(Style::default().fg(theme::MUTED)),
+        Paragraph::new(right_hint).style(Style::default().fg(theme::muted())),
         chunks[1],
     );
 }
@@ -117,10 +117,10 @@ fn draw_local(frame: &mut Frame, app: &mut App, mut area: Rect) {
         }
         let style = if view == app.local.view {
             Style::default()
-                .fg(theme::TEXT)
+                .fg(theme::text())
                 .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         } else {
-            Style::default().fg(theme::MUTED)
+            Style::default().fg(theme::muted())
         };
         x = draw_local_link(
             frame,
@@ -137,7 +137,7 @@ fn draw_local(frame: &mut Frame, app: &mut App, mut area: Rect) {
         let bar = take_line(&mut area);
         let crumbs = app.local_breadcrumbs();
         let mut x = bar.x;
-        let style = Style::default().fg(Color::Cyan);
+        let style = Style::default().fg(theme::accent());
         for (i, crumb) in crumbs.iter().enumerate() {
             let remaining = crumbs.len() - i;
             let cells = usize::from(bar.right().saturating_sub(x));
@@ -153,7 +153,7 @@ fn draw_local(frame: &mut Frame, app: &mut App, mut area: Rect) {
                     bar,
                     x,
                     "›",
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(theme::dim()),
                     None,
                 );
             }
@@ -168,7 +168,7 @@ fn draw_local(frame: &mut Frame, app: &mut App, mut area: Rect) {
             line,
             line.x,
             "F5 Играть папку",
-            Style::default().fg(Color::Cyan),
+            Style::default().fg(theme::accent()),
             Some(HitAction::PlayFolder),
         );
     }
@@ -221,7 +221,7 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(
             Paragraph::new(vec![
                 Line::from(""),
-                Line::from(Span::styled(msg, Style::default().fg(theme::DIM))),
+                Line::from(Span::styled(msg, Style::default().fg(theme::dim()))),
             ]),
             area,
         );
@@ -277,21 +277,25 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
 
                 let row_style = if is_selected {
                     Style::default()
-                        .bg(theme::SELECTION)
-                        .fg(if is_playing { Color::Cyan } else { theme::TEXT })
+                        .bg(theme::selection())
+                        .fg(if is_playing {
+                            theme::accent()
+                        } else {
+                            theme::text()
+                        })
                         .add_modifier(Modifier::BOLD)
                 } else if is_playing {
                     Style::default()
-                        .fg(Color::Cyan)
+                        .fg(theme::accent())
                         .add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(theme::TEXT)
+                    Style::default().fg(theme::text())
                 };
 
                 let badge_style = if is_selected {
-                    Style::default().bg(theme::SELECTION).fg(theme::MUTED)
+                    Style::default().bg(theme::selection()).fg(theme::muted())
                 } else {
-                    Style::default().fg(theme::DIM)
+                    Style::default().fg(theme::dim())
                 };
 
                 ListItem::new(Line::from(vec![
@@ -310,13 +314,13 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
                     _ => "› ",
                 };
                 let color = if row.status.is_some() {
-                    Color::Yellow
+                    theme::warning()
                 } else {
-                    Color::Cyan
+                    theme::accent()
                 };
                 let mut style = Style::default().fg(color);
                 if is_selected {
-                    style = style.bg(theme::SELECTION).add_modifier(Modifier::BOLD);
+                    style = style.bg(theme::selection()).add_modifier(Modifier::BOLD);
                 }
                 let prefix = if is_selected { "> " } else { "  " };
                 let label = truncate_width(&format!("{prefix}{marker}{}", row.label), total_w);
@@ -344,7 +348,7 @@ fn draw_radio_list(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(
             Paragraph::new(vec![
                 Line::from(""),
-                Line::from(Span::styled(msg, Style::default().fg(theme::DIM))),
+                Line::from(Span::styled(msg, Style::default().fg(theme::dim()))),
             ]),
             area,
         );
@@ -393,18 +397,18 @@ fn draw_radio_list(frame: &mut Frame, app: &mut App, area: Rect) {
 
             let row_style = if is_sel {
                 Style::default()
-                    .bg(theme::SELECTION)
-                    .fg(theme::TEXT)
+                    .bg(theme::selection())
+                    .fg(theme::text())
                     .add_modifier(Modifier::BOLD)
             } else if is_fav {
-                Style::default().fg(Color::Cyan)
+                Style::default().fg(theme::accent())
             } else {
-                Style::default().fg(theme::TEXT)
+                Style::default().fg(theme::text())
             };
             let right_style = if is_sel {
-                Style::default().bg(theme::SELECTION).fg(theme::MUTED)
+                Style::default().bg(theme::selection()).fg(theme::muted())
             } else {
-                Style::default().fg(theme::DIM)
+                Style::default().fg(theme::dim())
             };
 
             ListItem::new(Line::from(vec![
@@ -432,16 +436,16 @@ pub fn heart_glyph(heart: Heart, icons: crate::core::types::IconSet) -> (&'stati
         Heart::Saved => (
             if ascii { "*" } else { "♥" },
             Style::default()
-                .fg(theme::HEART)
+                .fg(theme::heart())
                 .add_modifier(Modifier::BOLD),
         ),
         Heart::Saving => (
             if ascii { "." } else { "…" },
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(theme::warning()),
         ),
         Heart::Empty => (
             if ascii { "o" } else { "♡" },
-            Style::default().fg(theme::DIM),
+            Style::default().fg(theme::dim()),
         ),
     }
 }
@@ -456,7 +460,7 @@ fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
             let label = "← Назад";
             let rect = Rect::new(line.x, line.y, label.width() as u16, 1).intersection(line);
             frame.render_widget(
-                Paragraph::new(label).style(Style::default().fg(Color::Cyan)),
+                Paragraph::new(label).style(Style::default().fg(theme::accent())),
                 rect,
             );
             app.hitboxes.add(rect, HitAction::ScBack);
@@ -472,7 +476,7 @@ fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
         frame.render_widget(
             Paragraph::new(label).style(
                 Style::default()
-                    .fg(theme::MUTED)
+                    .fg(theme::muted())
                     .add_modifier(Modifier::BOLD),
             ),
             rect,
@@ -499,10 +503,10 @@ fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
             let rect = Rect::new(x, line.y, width, 1).intersection(line);
             let style = if app.soundcloud.view == view {
                 Style::default()
-                    .fg(theme::TEXT)
+                    .fg(theme::text())
                     .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
             } else {
-                Style::default().fg(theme::MUTED)
+                Style::default().fg(theme::muted())
             };
             frame.render_widget(Paragraph::new(text).style(style), rect);
             app.hitboxes.add(rect, HitAction::ScView(view));
@@ -528,7 +532,7 @@ fn draw_soundcloud_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
                 .to_string()
         };
         frame.render_widget(
-            Paragraph::new(Span::styled(msg, Style::default().fg(theme::DIM)))
+            Paragraph::new(Span::styled(msg, Style::default().fg(theme::dim())))
                 .wrap(ratatui::widgets::Wrap { trim: true }),
             area,
         );

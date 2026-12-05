@@ -334,7 +334,7 @@ fn draw_side_lyrics(frame: &mut Frame, app: &mut App, area: Rect) {
     cover_pane::draw(frame, app, cols[1]);
 
     let vlines: Vec<Line> = (0..cols[2].height)
-        .map(|_| Line::from(Span::styled(" │ ", Style::default().fg(theme::LINE))))
+        .map(|_| Line::from(Span::styled(" │ ", Style::default().fg(theme::line()))))
         .collect();
     frame.render_widget(Paragraph::new(vlines), cols[2]);
 
@@ -408,12 +408,12 @@ fn build_active_word_line(
     }
 
     let sung_style = Style::default()
-        .fg(theme::TEXT)
+        .fg(theme::text())
         .add_modifier(Modifier::BOLD);
     let cur_style = Style::default()
         .fg(accent)
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-    let upcoming_style = Style::default().fg(theme::MUTED);
+    let upcoming_style = Style::default().fg(theme::muted());
 
     let mut spans: Vec<Span<'static>> = Vec::with_capacity(words.len() * 2 + 1);
     for (i, w) in words.iter().enumerate() {
@@ -436,8 +436,8 @@ fn build_active_word_line(
 fn draw_karaoke_block(frame: &mut Frame, app: &App, area: Rect, max_lines: usize) {
     let pos_ms = app.snapshot.position_ms;
     let accent = accent_color(app);
-    let dim_near = Style::default().fg(theme::DIM);
-    let dim_far = Style::default().fg(theme::DIM);
+    let dim_near = Style::default().fg(theme::dim());
+    let dim_far = Style::default().fg(theme::dim());
 
     let out_lines: Vec<Line<'static>> = match &app.lyrics {
         LyricsState::Idle => vec![],
@@ -497,8 +497,8 @@ fn draw_karaoke_block(frame: &mut Frame, app: &App, area: Rect, max_lines: usize
 fn draw_side_focused_lyrics(frame: &mut Frame, app: &App, area: Rect) {
     let pos_ms = app.snapshot.position_ms;
     let accent = accent_color(app);
-    let dim_prev_next = Style::default().fg(theme::DIM);
-    let far = Style::default().fg(theme::DIM);
+    let dim_prev_next = Style::default().fg(theme::dim());
+    let far = Style::default().fg(theme::dim());
 
     let out_lines: Vec<Line<'static>> = match &app.lyrics {
         LyricsState::Idle => vec![
@@ -564,7 +564,7 @@ fn draw_side_focused_lyrics(frame: &mut Frame, app: &App, area: Rect) {
                     Line::from(Span::styled(
                         s.clone(),
                         Style::default()
-                            .fg(theme::TEXT)
+                            .fg(theme::text())
                             .add_modifier(Modifier::BOLD),
                     ))
                 })
@@ -621,7 +621,7 @@ fn draw_zen_transport(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(
         Paragraph::new(fit_cells(&track_label, cols[0].width)).style(
             Style::default()
-                .fg(theme::TEXT)
+                .fg(theme::text())
                 .add_modifier(Modifier::BOLD),
         ),
         cols[0],
@@ -636,16 +636,16 @@ fn draw_zen_transport(frame: &mut Frame, app: &mut App, area: Rect) {
         };
         let knob = ((bar_w.saturating_sub(1)) as f64 * ratio).round() as usize;
         let line = Line::from(vec![
-            Span::styled("━".repeat(knob), Style::default().fg(theme::TEXT)),
+            Span::styled(theme::bar_fill(knob), Style::default().fg(theme::text())),
             Span::styled(
-                "●",
+                theme::knob(),
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(theme::accent())
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                "─".repeat(bar_w.saturating_sub(knob + 1)),
-                Style::default().fg(theme::LINE),
+                theme::bar_empty(bar_w.saturating_sub(knob + 1)),
+                Style::default().fg(theme::line()),
             ),
         ]);
         frame.render_widget(Paragraph::new(line), cols[1]);
@@ -653,7 +653,7 @@ fn draw_zen_transport(frame: &mut Frame, app: &mut App, area: Rect) {
 
     frame.render_widget(
         Paragraph::new(fit_cells(&time_str, cols[2].width))
-            .style(Style::default().fg(theme::MUTED)),
+            .style(Style::default().fg(theme::muted())),
         cols[2],
     );
     draw_aux_controls(frame, app, cols[3], &icons);

@@ -53,6 +53,10 @@ pub enum HitAction {
     TrackList,
     SettingsViewport,
     Settings(SettingsAction),
+    /// Строка меню кастомизации.
+    Customize(usize),
+    /// Фон панели кастомизации: колесо мыши листает строки.
+    CustomizePanel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

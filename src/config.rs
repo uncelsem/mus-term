@@ -38,6 +38,9 @@ pub struct AppConfig {
     /// Плавный переход между треками в секундах; 0 — выключен.
     #[serde(default)]
     pub crossfade_secs: u8,
+    /// Имя скина (`T`): встроенного или файла из папки `skins`; пусто — цвета терминала.
+    #[serde(default)]
+    pub skin: String,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
@@ -82,6 +85,7 @@ impl Default for AppConfig {
             favorite_stations: Vec::new(),
             ytm_save_session: false,
             crossfade_secs: 0,
+            skin: String::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -223,6 +227,7 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         transition_particles,
         favorite_stations,
         crossfade_secs,
+        skin,
     );
     let current_output = (&current.audio_device, current.output_mode);
     let previous_output = (&previous.audio_device, previous.output_mode);

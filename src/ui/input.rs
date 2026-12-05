@@ -24,7 +24,11 @@ pub fn handle_event(app: &mut App, evt: Event) {
         }
         Event::Mouse(mouse) => handle_mouse(app, mouse),
         Event::Paste(text) => {
-            if let Some(crate::app::ytm_account::Dialog::Edit(form)) = &mut app.ytm.account.dialog {
+            if app.customize.is_some() {
+                crate::ui::customize::paste(app, &text);
+            } else if let Some(crate::app::ytm_account::Dialog::Edit(form)) =
+                &mut app.ytm.account.dialog
+            {
                 if let Some(field) = form.field() {
                     field.insert(&text);
                 }
@@ -67,6 +71,11 @@ fn handle_key(app: &mut App, key: KeyEvent) {
 
     if is_quit_shortcut(key) {
         app.should_quit = true;
+        return;
+    }
+
+    if app.customize.is_some() {
+        crate::ui::customize::handle_key(app, key);
         return;
     }
 
@@ -339,6 +348,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('d') | KeyCode::Char('D') => app.download_selected_yt(),
         KeyCode::Char('l' | 'L') => app.heart_soundcloud(),
         KeyCode::Char('x' | 'X') => app.cycle_crossfade(),
+        KeyCode::Char('t' | 'T') => crate::ui::customize::open(app),
         KeyCode::Delete if app.view_mode == PlayerView::Split => match app.active_tab {
             SourceTab::Local => app.delete_selected_local(),
             SourceTab::SoundCloud => app.delete_selected_soundcloud(),
@@ -391,6 +401,17 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
         }
     }
     let target = app.hitboxes.hit(point, modal).cloned();
+    if app.customize.is_some() {
+        match (mouse.kind, target.map(|t| t.action)) {
+            (MouseEventKind::Down(button), Some(HitAction::Customize(index))) => {
+                crate::ui::customize::click(app, index, button == MouseButton::Right);
+            }
+            _ if scroll != 0 => crate::ui::customize::scroll(app, scroll),
+            _ => {}
+        }
+        app.hitboxes.invalidate();
+        return;
+    }
     if modal && scroll != 0 {
         if app.ytm.account.dialog.is_some() {
             crate::ui::ytm_account::scroll(app, scroll);
@@ -497,7 +518,10 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
                     true,
                 );
             }
-            HitAction::Volume | HitAction::SettingsViewport => {}
+            HitAction::Volume
+            | HitAction::SettingsViewport
+            | HitAction::Customize(_)
+            | HitAction::CustomizePanel => {}
         }
     }
 }

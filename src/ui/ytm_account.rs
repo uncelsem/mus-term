@@ -6,10 +6,9 @@ use crate::ui::theme;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-const ACCENT: Color = theme::ACCENT_YTM;
 const ACTIONS: [(CollectionAction, &str); 7] = [
     (CollectionAction::Library, "Мои плейлисты"),
     (CollectionAction::Likes, "Понравившиеся"),
@@ -271,18 +270,20 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     );
     let block = Block::bordered()
         .title(title)
-        .border_style(Style::new().fg(ACCENT));
+        .border_style(Style::new().fg(theme::accent_ytm()));
     let inner = block.inner(rect);
     frame.render_widget(Clear, rect);
     frame.render_widget(block, rect);
     for (offset, row) in rows.into_iter().take(usize::from(inner.height)).enumerate() {
         let line = Rect::new(inner.x, inner.y + offset as u16, inner.width, 1);
         let style = if row.focused {
-            Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
+            Style::new()
+                .fg(theme::accent_ytm())
+                .add_modifier(Modifier::BOLD)
         } else if row.action.is_none() {
-            Style::new().fg(Color::Gray)
+            Style::new().fg(theme::muted())
         } else {
-            Style::new().fg(theme::TEXT)
+            Style::new().fg(theme::text())
         };
         frame.render_widget(Paragraph::new(row.text).style(style), line);
         if let Some(action) = row.action {

@@ -2,6 +2,7 @@ pub mod art_widget;
 pub mod clipboard;
 mod compact_player;
 pub mod cover_pane;
+pub mod customize;
 pub mod hitboxes;
 pub mod icons;
 pub mod input;
@@ -22,7 +23,7 @@ use crate::core::types::{PlayerView, SourceTab};
 use hitboxes::HitAction;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 
@@ -38,6 +39,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     };
     let modal = app.has_modal();
     app.graphics.begin_frame(context, modal);
+    // Скин со своим фоном закрашивает всё окно; остальные виджеты рисуют поверх.
+    if let Some(background) = theme::background() {
+        frame.render_widget(
+            ratatui::widgets::Block::new().style(Style::new().bg(background).fg(theme::text())),
+            area,
+        );
+    }
     let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
     if app.view_mode == PlayerView::Split || app.showing_ytm() {
         draw_source_header(frame, app, header);
@@ -85,7 +93,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             player_pane::draw(frame, app, cols[1]);
 
             let vlines: Vec<Line> = (0..cols[2].height)
-                .map(|_| Line::from(Span::styled(" │ ", Style::default().fg(theme::LINE))))
+                .map(|_| Line::from(Span::styled(" │ ", Style::default().fg(theme::line()))))
                 .collect();
             frame.render_widget(Paragraph::new(vlines), cols[2]);
 
@@ -93,9 +101,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
 
         // Subtle horizontal separator above footer
-        let hline = "─".repeat(sep_area.width as usize);
+        let hline = theme::rule(sep_area.width as usize);
         frame.render_widget(
-            Paragraph::new(hline).style(Style::default().fg(theme::LINE)),
+            Paragraph::new(hline).style(Style::default().fg(theme::line())),
             sep_area,
         );
 
@@ -111,10 +119,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else if app.show_help {
         draw_help_overlay(frame, area, app.active_tab);
     }
+    if app.customize.is_some() {
+        customize::draw(frame, app, area);
+    }
 }
 
 fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
-    let dim = Style::new().fg(theme::MUTED);
+    let dim = Style::new().fg(theme::muted());
     let tabs = [
         (SourceTab::Local, "1 локальные", 0),
         (SourceTab::YouTube, "2 youtube", 14),
@@ -131,7 +142,7 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         .intersection(area);
         let style = if app.active_tab == tab {
             Style::new()
-                .fg(theme::TEXT)
+                .fg(theme::text())
                 .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         } else {
             dim
@@ -171,10 +182,10 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
             Span::styled(
                 "  ! ",
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(theme::warning())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(msg, Style::default().fg(Color::Yellow)),
+            Span::styled(msg, Style::default().fg(theme::warning())),
         ])
     } else {
         let out_info = app
@@ -198,8 +209,8 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
                     "ALSA".to_string()
                 }
             });
-        let key = Style::default().fg(theme::TEXT);
-        let dim = Style::default().fg(theme::DIM);
+        let key = Style::default().fg(theme::text());
+        let dim = Style::default().fg(theme::dim());
         Line::from(vec![
             Span::styled("  space", key),
             Span::styled(" пауза  ", dim),
@@ -228,10 +239,10 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
 fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
     let popup = centered_rect(64, 68, area);
     frame.render_widget(Clear, popup);
-    let rule = "─".repeat(popup.width as usize);
-    let dim = Style::default().fg(theme::DIM);
+    let rule = theme::rule(popup.width as usize);
+    let dim = Style::default().fg(theme::dim());
     let key = Style::default()
-        .fg(theme::TEXT)
+        .fg(theme::text())
         .add_modifier(Modifier::BOLD);
 
     let lines = vec![
@@ -254,6 +265,9 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
         Line::from("  s / shift+s       сменить сортировку / направление"),
         Line::from("  z / r             перемешивание / повтор"),
         Line::from("  x                 плавный переход: выкл / 3 / 6 / 10 с"),
+        Line::from(
+            "  t                 скин: Терминал / Классика / Оранж / Неон / Бумага / Моно / свои",
+        ),
         Line::from("  tab / f           сменить вид плеера (esc — Split)"),
         Line::from("  клик по «вид»     сменить вид плеера"),
         Line::from("  v / g / e         обложка · ASCII/Pixel/HD · визуализатор"),
@@ -278,10 +292,10 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
 fn draw_folder_picker(frame: &mut Frame, app: &App, area: Rect) {
     let popup = centered_rect(72, 62, area);
     frame.render_widget(Clear, popup);
-    let rule = "─".repeat(popup.width as usize);
-    let dim = Style::default().fg(theme::DIM);
+    let rule = theme::rule(popup.width as usize);
+    let dim = Style::default().fg(theme::dim());
     let key = Style::default()
-        .fg(theme::TEXT)
+        .fg(theme::text())
         .add_modifier(Modifier::BOLD);
     let (before, after) = app
         .folder_input
@@ -301,12 +315,12 @@ fn draw_folder_picker(frame: &mut Frame, app: &App, area: Rect) {
             Span::styled(
                 "  > ",
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(theme::accent())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(before, Style::default().fg(theme::TEXT)),
-            Span::styled("▌", Style::default().fg(Color::Cyan)),
-            Span::styled(after, Style::default().fg(theme::TEXT)),
+            Span::styled(before, Style::default().fg(theme::text())),
+            Span::styled("▌", Style::default().fg(theme::accent())),
+            Span::styled(after, Style::default().fg(theme::text())),
         ]),
         Line::from(""),
     ];
@@ -318,11 +332,11 @@ fn draw_folder_picker(frame: &mut Frame, app: &App, area: Rect) {
             let prefix = if is_sel { "  ▸ " } else { "    " };
             let st = if is_sel {
                 Style::default()
-                    .bg(theme::SELECTION)
-                    .fg(Color::Cyan)
+                    .bg(theme::selection())
+                    .fg(theme::accent())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(theme::TEXT)
+                Style::default().fg(theme::text())
             };
             lines.push(Line::from(Span::styled(format!("{prefix}{label}"), st)));
         }

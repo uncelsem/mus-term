@@ -13,13 +13,9 @@ use crate::ui::terminal_graphics::{PlacementRequest, RasterSource, Surface};
 use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-
-const ACCENT: Color = theme::ACCENT_SC;
-const DIM: Color = theme::MUTED;
-const PLACEHOLDER: Color = theme::PLACEHOLDER;
 
 /// Раскладка сетки для области: колонки, ширина ячейки и сторона обложки.
 pub struct GridLayout {
@@ -136,12 +132,12 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
         let is_playing = card.track_id.is_some() && playing == card.track_id;
         let title_style = if selected {
             Style::new()
-                .fg(ACCENT)
+                .fg(theme::accent_sc())
                 .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         } else if is_playing {
-            Style::new().fg(ACCENT)
+            Style::new().fg(theme::accent_sc())
         } else {
-            Style::new().fg(theme::TEXT)
+            Style::new().fg(theme::text())
         };
         let heart = match (&card.track_id, &card.playlist_url) {
             (Some(id), _) => app.soundcloud.heart(id),
@@ -168,7 +164,11 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         if meta_y + 1 < area.bottom() {
             frame.render_widget(
-                Paragraph::new(clip(&card.subtitle, rect.width, Style::new().fg(DIM))),
+                Paragraph::new(clip(
+                    &card.subtitle,
+                    rect.width,
+                    Style::new().fg(theme::muted()),
+                )),
                 Rect::new(rect.x, meta_y + 1, rect.width, 1),
             );
         }
@@ -241,7 +241,7 @@ fn draw_placeholder(frame: &mut Frame, cover: Rect, art: Option<&AsciiFrame>, gl
     frame.render_widget(
         Paragraph::new(rows)
             .centered()
-            .style(Style::new().fg(DIM).bg(PLACEHOLDER)),
+            .style(Style::new().fg(theme::muted()).bg(theme::placeholder())),
         cover,
     );
 }

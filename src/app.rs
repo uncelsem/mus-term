@@ -127,6 +127,8 @@ pub struct App {
     pub search_focused: bool,
     pub show_help: bool,
     pub show_settings: bool,
+    /// Открытое меню кастомизации (`T`).
+    pub customize: Option<crate::ui::customize::CustomizeState>,
     pub show_folder_picker: bool,
     pub folder_input: TextField,
     pub folder_presets: Vec<(String, PathBuf)>,
@@ -177,6 +179,7 @@ impl App {
             config.audio_device.clone(),
             config.output_mode,
         )?;
+        crate::ui::theme::apply(&config.skin);
         let crossfade = std::time::Duration::from_secs(u64::from(config.crossfade_secs));
         let _ = audio.cmd_tx.send(AudioCommand::SetCrossfade(crossfade));
         let mut app = Self::with_audio(config, audio, AudioAnalyzer::new(analysis_cons, out_rate));
@@ -259,6 +262,7 @@ impl App {
             search_focused: false,
             show_help: false,
             show_settings: false,
+            customize: None,
             show_folder_picker: false,
             folder_input: TextField::default(),
             folder_presets: Vec::new(),
@@ -303,7 +307,7 @@ impl App {
         (app, commands, events)
     }
 
-    fn persist_config(&mut self) {
+    pub(crate) fn persist_config(&mut self) {
         let save = || crate::config::save_config_changes(&self.saved_config, &self.config);
         #[cfg(not(test))]
         let result = save();
@@ -796,6 +800,7 @@ impl App {
 
     pub fn has_modal(&self) -> bool {
         self.show_settings
+            || self.customize.is_some()
             || self.show_folder_picker
             || self.show_help
             || self.ytm.account.dialog.is_some()

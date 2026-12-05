@@ -5,7 +5,7 @@ use crate::ui::hitboxes::{HitAction, HitLayer};
 use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, Clear, Paragraph};
 use std::path::PathBuf;
 
@@ -73,20 +73,20 @@ impl Row {
 
     fn style(&self, hovered: bool, focused: bool) -> Style {
         let foreground = if self.pending {
-            Color::Yellow
+            theme::warning()
         } else if self.active {
-            Color::Cyan
+            theme::accent()
         } else if self.selected {
-            Color::LightBlue
+            theme::accent_alt()
         } else {
-            Color::Gray
+            theme::muted()
         };
         let mut style = Style::default().fg(foreground);
         if matches!(&self.id, RowId::Section(_)) {
-            style = style.fg(theme::TEXT).add_modifier(Modifier::BOLD);
+            style = style.fg(theme::text()).add_modifier(Modifier::BOLD);
         }
         if hovered {
-            style = style.bg(theme::SELECTION);
+            style = style.bg(theme::selection());
         }
         if focused {
             style = style.add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
@@ -383,7 +383,7 @@ pub fn draw_settings_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
     let rows = rows(app);
     let block = Block::bordered()
         .title(" Настройки ")
-        .border_style(Style::default().fg(theme::MUTED));
+        .border_style(Style::default().fg(theme::muted()));
     let viewport = block.inner(popup);
     app.settings.viewport_height = viewport.height.into();
     let start = app.settings.first_row(&rows);
@@ -463,6 +463,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::Position;
+    use ratatui::style::Color;
 
     fn key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
         handle_event(app, Event::Key(KeyEvent::new(code, modifiers)));
@@ -653,7 +654,7 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer.cell(active).unwrap().fg, Color::Cyan);
         assert_eq!(buffer.cell(selected).unwrap().fg, Color::LightBlue);
-        assert_eq!(buffer.cell(hovered).unwrap().bg, theme::SELECTION);
+        assert_eq!(buffer.cell(hovered).unwrap().bg, theme::selection());
         assert!(
             buffer
                 .cell(focus)

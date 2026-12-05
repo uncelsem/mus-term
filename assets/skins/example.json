@@ -1,0 +1,23 @@
+{
+  "name": "Мой скин",
+  "colors": {
+    "background": "#14161f",
+    "text": "#e6e6e6",
+    "muted": "#9a9db0",
+    "dim": "#5c6070",
+    "line": "#33374a",
+    "selection": "#262a3a",
+    "accent": "#4fd1c5",
+    "accent_alt": "#90cdf4",
+    "warning": "#f6e05e",
+    "heart": "#fc8181",
+    "accent_ytm": "#f687b3",
+    "accent_sc": "#f6ad55"
+  },
+  "glyphs": {
+    "bar_fill": "━",
+    "bar_empty": "─",
+    "knob": "●",
+    "rule": "─"
+  }
+}

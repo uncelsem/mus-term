@@ -314,8 +314,8 @@ fn draw_buttons(frame: &mut Frame, app: &mut App, area: Rect, buttons: &[(String
     }
 
     let mut x = area.x + area.width.saturating_sub(total + separators_total) / 2;
-    let style = Style::default().fg(theme::MUTED);
-    let sep_style = Style::default().fg(theme::DIM);
+    let style = Style::default().fg(theme::muted());
+    let sep_style = Style::default().fg(theme::dim());
     for (index, ((label, action), width)) in buttons.iter().zip(widths).enumerate() {
         let rect = Rect::new(x, area.y, width, 1).intersection(area);
         if !rect.is_empty() {

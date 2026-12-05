@@ -10,14 +10,9 @@ use crate::ui::terminal_graphics::{PlacementRequest, RasterSource, Surface};
 use crate::ui::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
-
-const ACCENT: Color = theme::ACCENT_YTM;
-const DIM: Color = theme::MUTED;
-const EDGE: Color = theme::LINE;
-const PLACEHOLDER: Color = theme::PLACEHOLDER;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let home = app.ytm.current.target == BrowseTarget::Home;
@@ -43,7 +38,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     .areas(area);
 
     if let Some(message) = status {
-        frame.render_widget(Paragraph::new(message).style(Style::new().fg(DIM)), footer);
+        frame.render_widget(
+            Paragraph::new(message).style(Style::new().fg(theme::muted())),
+            footer,
+        );
     }
     draw_search(
         frame,
@@ -54,7 +52,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     if search.right().saturating_sub(search_rect.right()) >= 15 && search.height >= 2 {
         let rect = Rect::new(search.right() - 15, search.y + 1, 15, 1);
         frame.render_widget(
-            Paragraph::new("F5 Коллекции").style(Style::new().fg(ACCENT)),
+            Paragraph::new("F5 Коллекции").style(Style::new().fg(theme::accent_ytm())),
             rect,
         );
         app.hitboxes.add(rect, HitAction::YtmCollections);
@@ -65,7 +63,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         if back {
             let rect = Rect::new(page.x, page.y, 9, page.height).intersection(page);
             frame.render_widget(
-                Paragraph::new("← Назад").style(Style::new().fg(ACCENT)),
+                Paragraph::new("← Назад").style(Style::new().fg(theme::accent_ytm())),
                 rect,
             );
             app.hitboxes.add(rect, HitAction::YtmBack);
@@ -87,7 +85,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
             page.width.saturating_sub(10),
             page.height,
         );
-        frame.render_widget(Paragraph::new(title).style(Style::new().fg(DIM)), rect);
+        frame.render_widget(
+            Paragraph::new(title).style(Style::new().fg(theme::muted())),
+            rect,
+        );
     }
     if moods {
         draw_moods(frame, app, mood_row);
@@ -96,7 +97,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(
             Paragraph::new(message)
                 .centered()
-                .style(Style::new().fg(DIM)),
+                .style(Style::new().fg(theme::muted())),
             grid,
         );
         app.ytm.thumbnails.visible(&[], &[], false);
@@ -113,7 +114,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(
             Paragraph::new("Войти в аккаунт · Настройки")
                 .centered()
-                .style(Style::new().fg(ACCENT)),
+                .style(Style::new().fg(theme::accent_ytm())),
             link,
         );
         app.hitboxes.add(link, HitAction::YtmOpenSettings);
@@ -140,15 +141,19 @@ fn draw_search(frame: &mut Frame, app: &mut App, area: Rect) {
         Line::from(vec![
             Span::raw(" / "),
             Span::raw(before),
-            Span::styled("▌", Style::new().fg(ACCENT)),
+            Span::styled("▌", Style::new().fg(theme::accent_ytm())),
             Span::raw(after),
         ])
     } else if search.as_str().is_empty() {
-        Line::styled(" / поиск…", Style::new().fg(DIM))
+        Line::styled(" / поиск…", Style::new().fg(theme::muted()))
     } else {
         Line::from(format!(" / {}", search.as_str()))
     };
-    let border = if app.search_focused { ACCENT } else { EDGE };
+    let border = if app.search_focused {
+        theme::accent_ytm()
+    } else {
+        theme::line()
+    };
     frame.render_widget(
         Paragraph::new(text).block(Block::bordered().border_style(Style::new().fg(border))),
         area,
@@ -158,8 +163,14 @@ fn draw_search(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_wave(frame: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.ytm.current.wave_focused && !app.search_focused;
-    let style = Style::new().fg(ACCENT).add_modifier(Modifier::BOLD);
-    let border = Style::new().fg(if focused { ACCENT } else { EDGE });
+    let style = Style::new()
+        .fg(theme::accent_ytm())
+        .add_modifier(Modifier::BOLD);
+    let border = Style::new().fg(if focused {
+        theme::accent_ytm()
+    } else {
+        theme::line()
+    });
     let button = Paragraph::new("▶ Моя волна")
         .centered()
         .style(style)
@@ -234,9 +245,11 @@ fn draw_action(
     selected: bool,
 ) {
     let style = if selected {
-        Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
+        Style::new()
+            .fg(theme::accent_ytm())
+            .add_modifier(Modifier::BOLD)
     } else {
-        Style::new().fg(DIM)
+        Style::new().fg(theme::muted())
     };
     frame.render_widget(Paragraph::new(label).style(style), rect);
     app.hitboxes.add(rect, action);
@@ -366,17 +379,17 @@ fn draw_card(
             frame.render_widget(
                 Paragraph::new(rows)
                     .centered()
-                    .style(Style::new().fg(DIM).bg(PLACEHOLDER)),
+                    .style(Style::new().fg(theme::muted()).bg(theme::placeholder())),
                 cover,
             );
         }
     }
     let title_style = if selected {
         Style::new()
-            .fg(ACCENT)
+            .fg(theme::accent_ytm())
             .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
     } else {
-        Style::new().fg(theme::TEXT)
+        Style::new().fg(theme::text())
     };
     let meta = Rect::new(area.x, cover.bottom(), area.width, 2);
     frame.render_widget(
@@ -389,7 +402,7 @@ fn draw_card(
                     item.subtitle()
                 },
                 area.width,
-                Style::new().fg(DIM),
+                Style::new().fg(theme::muted()),
             ),
         ])
         .centered(),
@@ -545,7 +558,7 @@ mod tests {
                     .cell((cover.x, cover.y))
                     .unwrap()
                     .bg,
-                PLACEHOLDER
+                theme::placeholder()
             );
             assert!(second_row.bottom() < height - 2);
 
