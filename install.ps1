@@ -11,12 +11,14 @@ $Repo = "mus-term"
 # The folder keeps its old name so updates replace the existing install.
 $BinDir = Join-Path $env:LOCALAPPDATA "music-cli"
 $ExePath = Join-Path $BinDir "music.exe"
-$DownloadUrl = "https://github.com/$Owner/$Repo/releases/latest/download/music.exe"
+# 32-bit Windows gets its own build; the installed file is music.exe either way.
+$Asset = if ([Environment]::Is64BitOperatingSystem) { "music.exe" } else { "music-x86.exe" }
+$DownloadUrl = "https://github.com/$Owner/$Repo/releases/latest/download/$Asset"
 
 Write-Host "Installing mus-term..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
-Write-Host "Downloading latest music.exe from GitHub Releases..." -ForegroundColor DarkGray
+Write-Host "Downloading latest $Asset from GitHub Releases..." -ForegroundColor DarkGray
 $TmpPath = "$ExePath.tmp"
 Invoke-WebRequest -Uri $DownloadUrl -OutFile $TmpPath -UseBasicParsing
 # Replacing the file fails while the old player is running.

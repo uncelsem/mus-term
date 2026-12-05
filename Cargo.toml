@@ -59,6 +59,9 @@ crossterm = { version = "=0.29.0", default-features = false, features = ["window
 rustix = { version = '=1.1.6', default-features = false, features = ['std', 'event', 'termios'] }
 
 [profile.release]
-lto = "thin"
+# Размер вместо скорости: меньше кода в памяти, а горячие места (FFT, декодеры)
+# остаются быстрыми благодаря SIMD.
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 strip = true

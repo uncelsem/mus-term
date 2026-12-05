@@ -40,7 +40,27 @@ impl Drop for TerminalSession {
     }
 }
 
+/// glibc заводит отдельную кучу на каждый поток (у плеера их больше десятка) и не
+/// спешит возвращать память системе: одна общая куча и частый возврат экономят мегабайты.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tune_allocator() {
+    unsafe extern "C" {
+        fn mallopt(param: i32, value: i32) -> i32;
+    }
+    const M_TRIM_THRESHOLD: i32 = -1;
+    const M_ARENA_MAX: i32 = -8;
+    // SAFETY: mallopt только меняет настройки glibc и вызывается до запуска потоков.
+    unsafe {
+        mallopt(M_ARENA_MAX, 1);
+        mallopt(M_TRIM_THRESHOLD, 64 * 1024);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn tune_allocator() {}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tune_allocator();
     let cli_paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
 
     let mut app = App::new(cli_paths).map_err(|e| io::Error::other(e))?;
