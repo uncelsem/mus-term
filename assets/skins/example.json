@@ -36,5 +36,24 @@
     "tabs": true,
     "footer": true,
     "divider": "│"
+  },
+  "wallpaper": {
+    "image": "images/wallpaper.png",
+    "dim": 60,
+    "fit": "cover"
+  },
+  "panels": {
+    "player": {
+      "background": "#10121a",
+      "accent": "#4fd1c5"
+    },
+    "footer": {
+      "text": "#9a9db0"
+    }
+  },
+  "visualizer": {
+    "low": "#2b6cb0",
+    "high": "#4fd1c5",
+    "peak": "#ffffff"
   }
 }

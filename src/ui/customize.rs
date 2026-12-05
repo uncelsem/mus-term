@@ -9,7 +9,9 @@ use crate::app::App;
 use crate::ui::hitboxes::{HitAction, HitLayer};
 use crate::ui::keybinds::{self, Action};
 use crate::ui::text_input::TextField;
-use crate::ui::theme::{self, Icon, PLAYER_WIDTH_RANGE, Skin, WindowFrame};
+use crate::ui::theme::{
+    self, Icon, PLAYER_WIDTH_RANGE, Panel, Skin, WALLPAPER_DIM_MAX, WallpaperFit, WindowFrame,
+};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -321,11 +323,103 @@ impl ViewOption {
     }
 }
 
+/// Цвет, который можно не задавать: тогда он берётся у окна или у обложки.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Optional {
+    Panel(Panel, PanelRole),
+    /// Визуализатор: 0 — низ, 1 — верх, 2 — пики.
+    Visualizer(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PanelRole {
+    Background,
+    Text,
+    Accent,
+}
+
+impl PanelRole {
+    const ALL: [PanelRole; 3] = [PanelRole::Background, PanelRole::Text, PanelRole::Accent];
+}
+
+impl Optional {
+    fn all() -> Vec<Optional> {
+        Panel::ALL
+            .into_iter()
+            .flat_map(|panel| PanelRole::ALL.map(|role| Optional::Panel(panel, role)))
+            .collect()
+    }
+
+    fn label(self) -> &'static str {
+        use Panel::*;
+        use PanelRole::*;
+        match self {
+            Optional::Panel(Player, Background) => "Плеер: фон",
+            Optional::Panel(Player, Text) => "Плеер: текст",
+            Optional::Panel(Player, Accent) => "Плеер: акцент",
+            Optional::Panel(List, Background) => "Список: фон",
+            Optional::Panel(List, Text) => "Список: текст",
+            Optional::Panel(List, Accent) => "Список: акцент",
+            Optional::Panel(Tabs, Background) => "Вкладки: фон",
+            Optional::Panel(Tabs, Text) => "Вкладки: текст",
+            Optional::Panel(Tabs, Accent) => "Вкладки: акцент",
+            Optional::Panel(Footer, Background) => "Подсказки: фон",
+            Optional::Panel(Footer, Text) => "Подсказки: текст",
+            Optional::Panel(Footer, Accent) => "Подсказки: акцент",
+            Optional::Visualizer(0) => "Визуализатор: низ",
+            Optional::Visualizer(1) => "Визуализатор: верх",
+            Optional::Visualizer(_) => "Визуализатор: пики",
+        }
+    }
+
+    /// Что показывается, пока цвет не задан.
+    fn unset(self) -> &'static str {
+        match self {
+            Optional::Panel(..) => "как у окна",
+            Optional::Visualizer(_) => "от обложки",
+        }
+    }
+
+    fn get(self, skin: &Skin) -> Option<Color> {
+        match self {
+            Optional::Panel(panel, role) => {
+                let colors = skin.look.panels[panel.index()];
+                match role {
+                    PanelRole::Background => colors.background,
+                    PanelRole::Text => colors.text,
+                    PanelRole::Accent => colors.accent,
+                }
+            }
+            Optional::Visualizer(index) => skin.look.visualizer[index.min(2)],
+        }
+    }
+
+    fn set(self, skin: &mut Skin, color: Option<Color>) {
+        match self {
+            Optional::Panel(panel, role) => {
+                let colors = &mut skin.look.panels[panel.index()];
+                match role {
+                    PanelRole::Background => colors.background = color,
+                    PanelRole::Text => colors.text = color,
+                    PanelRole::Accent => colors.accent = color,
+                }
+            }
+            Optional::Visualizer(index) => skin.look.visualizer[index.min(2)] = color,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
     Section(&'static str),
     Preset,
     Color(Role),
+    Wallpaper,
+    WallpaperDim,
+    WallpaperFit,
+    Optional(Optional),
+    ImportSkin,
+    SkinsFolder,
     Glyph(Glyph),
     Icon(Icon),
     Layout(LayoutOption),
@@ -344,8 +438,19 @@ impl Row {
 }
 
 fn rows() -> Vec<Row> {
-    let mut rows = vec![Row::Section("Скин"), Row::Preset, Row::Section("Цвета")];
+    let mut rows = vec![
+        Row::Section("Скин"),
+        Row::Preset,
+        Row::ImportSkin,
+        Row::Section("Цвета"),
+    ];
     rows.extend(Role::ALL.map(Row::Color));
+    rows.push(Row::Section("Картинка-фон"));
+    rows.extend([Row::Wallpaper, Row::WallpaperDim, Row::WallpaperFit]);
+    rows.push(Row::Section("Цвета панелей"));
+    rows.extend(Optional::all().into_iter().map(Row::Optional));
+    rows.push(Row::Section("Визуализатор"));
+    rows.extend((0..3).map(|i| Row::Optional(Optional::Visualizer(i))));
     rows.push(Row::Section("Символы"));
     rows.extend(Glyph::ALL.map(Row::Glyph));
     rows.push(Row::Section("Значки"));
@@ -358,7 +463,7 @@ fn rows() -> Vec<Row> {
     rows.extend(Action::ALL.map(Row::Key));
     rows.push(Row::ResetKeys);
     rows.push(Row::Section(""));
-    rows.extend([Row::Save, Row::Reset, Row::Close]);
+    rows.extend([Row::Save, Row::SkinsFolder, Row::Reset, Row::Close]);
     rows
 }
 
@@ -532,7 +637,45 @@ fn change(app: &mut App, row: Row, step: isize) {
             app.hitboxes.invalidate();
         }
         Row::View(option) => option.cycle(app),
-        Row::Section(_) | Row::Key(_) | Row::ResetKeys | Row::Save | Row::Reset | Row::Close => {}
+        Row::WallpaperDim => edit(app, |skin| {
+            let next = skin.look.wallpaper_dim as isize + 10 * step;
+            skin.look.wallpaper_dim = next.clamp(0, WALLPAPER_DIM_MAX as isize) as u8;
+        }),
+        Row::WallpaperFit => edit(app, |skin| {
+            let all = WallpaperFit::ALL;
+            let index = all
+                .iter()
+                .position(|f| *f == skin.look.wallpaper_fit)
+                .unwrap_or(0);
+            skin.look.wallpaper_fit =
+                all[(index as isize + step).rem_euclid(all.len() as isize) as usize];
+        }),
+        Row::Optional(slot) => {
+            // Первый вариант — «не задан»: цвет окна или обложки.
+            let mut choices: Vec<Option<Color>> = vec![None];
+            choices.extend(
+                palette()
+                    .into_iter()
+                    .filter(|c| *c != Color::Reset)
+                    .map(Some),
+            );
+            let current = slot.get(&theme::current());
+            let index = choices.iter().position(|c| *c == current);
+            let next = match index {
+                Some(i) => (i as isize + step).rem_euclid(choices.len() as isize) as usize,
+                None => 0,
+            };
+            edit(app, |skin| slot.set(skin, choices[next]));
+        }
+        Row::Section(_)
+        | Row::Key(_)
+        | Row::ResetKeys
+        | Row::Save
+        | Row::Reset
+        | Row::Close
+        | Row::Wallpaper
+        | Row::ImportSkin
+        | Row::SkinsFolder => {}
     }
 }
 
@@ -582,6 +725,36 @@ fn activate(app: &mut App, row: Row) {
             if let Some(state) = &mut app.customize {
                 state.hex = Some(field);
             }
+        }
+        Row::Optional(slot) => {
+            let mut field = TextField::default();
+            match slot.get(&theme::current()) {
+                Some(color @ Color::Rgb(..)) => field.set(&color_name(color)),
+                _ => field.set("#"),
+            }
+            if let Some(state) = &mut app.customize {
+                state.hex = Some(field);
+            }
+        }
+        Row::Wallpaper => {
+            let mut field = TextField::default();
+            field.set(&theme::current().look.wallpaper);
+            if let Some(state) = &mut app.customize {
+                state.hex = Some(field);
+            }
+        }
+        Row::ImportSkin => {
+            if let Some(state) = &mut app.customize {
+                state.hex = Some(TextField::default());
+            }
+        }
+        Row::SkinsFolder => {
+            let dir = theme::skins_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            app.set_status(format!(
+                "Свои скины: {} — файлы .json и скины Winamp .wsz оттуда появятся в списке",
+                dir.display()
+            ));
         }
         Row::Key(_) => {
             if let Some(state) = &mut app.customize {
@@ -663,6 +836,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
                         "Значок должен занимать не больше {} ячеек",
                         icon.max_cells()
                     )),
+                    Row::Optional(slot) if text.trim().trim_start_matches('#').is_empty() => {
+                        edit(app, |skin| slot.set(skin, None));
+                    }
+                    Row::Optional(slot) => match parse_hex(text.trim()) {
+                        Some(color) => edit(app, |skin| slot.set(skin, Some(color))),
+                        None => app.set_status("Цвет пишется как #rrggbb, например #ff8c1a"),
+                    },
+                    Row::Wallpaper => set_wallpaper(app, text.trim()),
+                    Row::ImportSkin => import_skin(app, text.trim()),
                     _ => {}
                 }
             }
@@ -683,11 +865,126 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         Some(KeyCode::Backspace | KeyCode::Delete) => match focus_row {
             Row::Key(action) => set_key(app, action, action.default_key()),
             Row::Icon(icon) => edit(app, |skin| skin.icons[icon_index(icon)].clear()),
+            Row::Optional(slot) => edit(app, |skin| slot.set(skin, None)),
+            Row::Wallpaper => edit(app, |skin| skin.look.wallpaper.clear()),
             _ => {}
         },
         Some(KeyCode::Char('s' | 'S')) => save_custom(app, true),
         _ => {}
     }
+}
+
+/// Путь из поля ввода: без кавычек (их добавляет перетаскивание файла) и с `~`.
+fn typed_path(raw: &str) -> std::path::PathBuf {
+    let raw = raw.trim().trim_matches('"').trim_matches('\'');
+    let raw = raw.strip_prefix("file://").unwrap_or(raw);
+    match raw.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME")
+            .map(|home| std::path::PathBuf::from(home).join(rest))
+            .unwrap_or_else(|| raw.into()),
+        None => raw.into(),
+    }
+}
+
+/// Загружает свой скин: Winamp `.wsz` или файл `.json` копируется в папку скинов
+/// (там он останется в списке) и сразу включается.
+fn import_skin(app: &mut App, raw: &str) {
+    let source = typed_path(raw);
+    let extension = source
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if extension != "wsz" && extension != "json" && extension != "zip" {
+        app.set_status("Нужен файл скина Winamp .wsz (или скин mus-term .json)");
+        return;
+    }
+    let dir = theme::skins_dir();
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // .zip со скином Winamp — тот же .wsz.
+    let name = match name
+        .strip_suffix(".zip")
+        .or_else(|| name.strip_suffix(".ZIP"))
+    {
+        Some(stem) => format!("{stem}.wsz"),
+        None => name,
+    };
+    let target = dir.join(&name);
+    if let Err(err) = std::fs::create_dir_all(&dir).and_then(|()| {
+        if source != target {
+            std::fs::copy(&source, &target)?;
+        }
+        Ok(())
+    }) {
+        app.set_status(format!("Не удалось открыть {}: {err}", source.display()));
+        return;
+    }
+    let skin = if name.to_lowercase().ends_with(".wsz") {
+        crate::ui::winamp_skin::import(&target)
+    } else {
+        std::fs::read_to_string(&target)
+            .ok()
+            .and_then(|raw| theme::parse_skin(&raw, name.trim_end_matches(".json")))
+    };
+    let Some(skin) = skin else {
+        let _ = std::fs::remove_file(&target);
+        app.set_status("В файле нет скина: нужны pledit.txt, viscolor.txt или main.bmp");
+        return;
+    };
+    let applied = theme::apply(&skin.name);
+    app.config.skin = applied.clone();
+    app.persist_config();
+    if let Some(state) = &mut app.customize {
+        state.dirty = false;
+    }
+    app.graphics.invalidate();
+    app.set_status(format!("Скин «{applied}» загружен и включён"));
+}
+
+/// Картинка-фон по пути из меню. Картинка копируется в папку скинов, чтобы скин
+/// можно было передать другому человеку вместе с ней.
+fn set_wallpaper(app: &mut App, raw: &str) {
+    if raw.trim().is_empty() {
+        edit(app, |skin| skin.look.wallpaper.clear());
+        return;
+    }
+    let expanded = typed_path(raw);
+    let dir = theme::skins_dir();
+    let source = if expanded.is_absolute() {
+        expanded
+    } else {
+        dir.join(&expanded)
+    };
+    if !crate::ui::wallpaper::readable(&source) {
+        app.set_status(format!(
+            "Не удалось открыть картинку {} (подходят PNG, JPEG, WebP, BMP)",
+            source.display()
+        ));
+        return;
+    }
+    let stored = if source.starts_with(&dir) {
+        source
+            .strip_prefix(&dir)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        let name = source
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "wallpaper.png".into());
+        let target = dir.join("images").join(&name);
+        let copied = std::fs::create_dir_all(dir.join("images"))
+            .and_then(|()| std::fs::copy(&source, &target));
+        match copied {
+            Ok(_) => format!("images/{name}"),
+            // Не скопировалось — ссылаемся на картинку там, где она лежит.
+            Err(_) => source.to_string_lossy().into_owned(),
+        }
+    };
+    edit(app, |skin| skin.look.wallpaper = stored);
+    app.set_status("Картинка-фон установлена · затемнение и заполнение — ниже");
 }
 
 fn parse_hex(text: &str) -> Option<Color> {
@@ -723,6 +1020,9 @@ pub fn click(app: &mut App, index: usize, back: bool) {
         | Row::Icon(_)
         | Row::Layout(_)
         | Row::View(_)
+        | Row::WallpaperDim
+        | Row::WallpaperFit
+        | Row::Optional(_)
         | Row::Preset => {
             change(app, row, if back { -1 } else { 1 });
         }
@@ -734,7 +1034,27 @@ pub fn click(app: &mut App, index: usize, back: bool) {
 pub fn paste(app: &mut App, text: &str) {
     if let Some(field) = app.customize.as_mut().and_then(|state| state.hex.as_mut()) {
         field.insert(text.trim());
+        return;
     }
+    // Файл, перетащенный в окно на строке загрузки скина или картинки, применяется сразу.
+    let focused = app.customize.as_ref().map(|state| rows()[state.focus]);
+    match focused {
+        Some(Row::ImportSkin) => import_skin(app, text),
+        Some(Row::Wallpaper) => set_wallpaper(app, text),
+        _ => {}
+    }
+}
+
+/// Путь, вставленный или перетащенный в окно плеера: скин Winamp загружается сразу.
+pub fn is_skin_file(text: &str) -> bool {
+    let path = typed_path(text);
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("wsz"))
+        && path.is_file()
+}
+
+pub fn import_dropped(app: &mut App, text: &str) {
+    import_skin(app, text);
 }
 
 pub fn scroll(app: &mut App, step: isize) {
@@ -903,6 +1223,75 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                     Style::new().fg(skin.muted),
                 )],
             ),
+            Row::Wallpaper => {
+                let value = if focused && let Some(text) = &editing {
+                    Span::styled(format!("{text}▌"), Style::new().fg(skin.warning))
+                } else if skin.look.wallpaper.is_empty() {
+                    Span::styled("нет · Enter — путь", Style::new().fg(skin.muted))
+                } else {
+                    let name = std::path::Path::new(&skin.look.wallpaper)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    Span::styled(name, Style::new().fg(skin.accent))
+                };
+                value_line(marker, "Картинка", label_width, label_style, vec![value])
+            }
+            Row::WallpaperDim => value_line(
+                marker,
+                "Затемнение",
+                label_width,
+                label_style,
+                vec![Span::styled(
+                    format!("‹ {}% ›", skin.look.wallpaper_dim),
+                    Style::new().fg(skin.muted),
+                )],
+            ),
+            Row::WallpaperFit => value_line(
+                marker,
+                "Заполнение",
+                label_width,
+                label_style,
+                vec![Span::styled(
+                    format!("‹ {} ›", skin.look.wallpaper_fit.label()),
+                    Style::new().fg(skin.muted),
+                )],
+            ),
+            Row::Optional(slot) => {
+                let color = slot.get(&skin);
+                let mut value = Vec::new();
+                if focused && let Some(text) = &editing {
+                    value.push(Span::styled(
+                        format!("{text}▌"),
+                        Style::new().fg(skin.warning),
+                    ));
+                } else if let Some(color) = color {
+                    value.push(Span::styled("██", Style::new().fg(color)));
+                    value.push(Span::raw(" "));
+                    value.push(Span::styled(color_name(color), Style::new().fg(skin.muted)));
+                } else {
+                    value.push(Span::styled(slot.unset(), Style::new().fg(skin.dim)));
+                }
+                value_line(marker, slot.label(), label_width, label_style, value)
+            }
+            Row::ImportSkin => {
+                let value = if focused && let Some(text) = &editing {
+                    Span::styled(format!("{text}▌"), Style::new().fg(skin.warning))
+                } else {
+                    Span::styled("Enter — путь к .wsz", Style::new().fg(skin.muted))
+                };
+                value_line(
+                    marker,
+                    "Загрузить скин Winamp",
+                    label_width,
+                    label_style,
+                    vec![value],
+                )
+            }
+            Row::SkinsFolder => Line::from(Span::styled(
+                format!("{marker}[ Где лежат свои скины ]"),
+                label_style,
+            )),
             Row::Save => Line::from(Span::styled(
                 format!("{marker}[ Сохранить как «{CUSTOM_NAME}» ]"),
                 label_style,
@@ -935,6 +1324,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
             }
             Row::Icon(_) => {
                 "←→ значок · Enter — свой · Del — авто\nS — сохранить · Esc/T — закрыть"
+            }
+            Row::ImportSkin => {
+                "Enter — вставь путь или перетащи файл .wsz\nв окно · Esc/T — закрыть"
+            }
+            Row::Wallpaper => {
+                "Enter — путь к картинке · Del — убрать\nS — сохранить · Esc/T — закрыть"
+            }
+            Row::Optional(_) => {
+                "←→ цвет · Enter — свой #цвет · Del — сброс\nS — сохранить · Esc/T — закрыть"
             }
             _ => "↑↓ выбор · ←→ значение · Enter — свой #цвет\nS — сохранить · Esc/T — закрыть",
         }

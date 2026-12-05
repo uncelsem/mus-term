@@ -30,7 +30,9 @@ crossbeam-channel = "=0.5.15"
 
 # DSP & Artwork
 rustfft = { version = "=6.4.1", default-features = false, features = ["avx", "sse", "neon"] }
-image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
+# Распаковка скинов Winamp (.wsz — это zip); тот же пакет уже распаковывает PNG.
+miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
 
 base64 = '=0.23.1'
 icy_sixel = { version = '=0.7.0', default-features = false }

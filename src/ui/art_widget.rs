@@ -103,7 +103,10 @@ impl Widget for FullscreenTowersWidget<'_> {
                     for dx in 0..bar_w {
                         if let Some(cell) = buf.cell_mut((x0 + dx as u16, row_y)) {
                             cell.set_char('▔');
-                            cell.set_fg(Color::Rgb(235, 242, 255));
+                            cell.set_fg(
+                                crate::ui::theme::visualizer_peak()
+                                    .unwrap_or(Color::Rgb(235, 242, 255)),
+                            );
                         }
                     }
                 }

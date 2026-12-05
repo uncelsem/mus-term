@@ -198,7 +198,7 @@ pub fn draw_layout(frame: &mut Frame, app: &mut App, placement: CoverLayout) {
     let ready =
         cover.width >= 6 && cover.height >= 4 && request_cover(app, cover, Surface::Cover, mode);
     let analysis = app.analyzer.frame();
-    let (accent1, accent2) = app.cover.accent_rgb();
+    let (accent1, accent2) = theme::visualizer_colors().unwrap_or_else(|| app.cover.accent_rgb());
     let orbit = (!native
         && app.config.cover_mode == CoverMode::Disc
         && app.config.visualizer_mode == VisualizerMode::Perimeter)

@@ -15,6 +15,8 @@ pub mod settings;
 pub mod terminal_graphics;
 pub mod text_input;
 pub mod theme;
+pub mod wallpaper;
+pub mod winamp_skin;
 mod ytm_account;
 mod ytm_view;
 pub mod zen_view;
@@ -71,7 +73,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let [header, body] =
         Layout::vertical([Constraint::Length(header_height), Constraint::Min(0)]).areas(area);
     if layout.show_tabs && (app.view_mode == PlayerView::Split || app.showing_ytm()) {
+        theme::enter_panel(theme::Panel::Tabs, frame.buffer_mut(), header);
         draw_source_header(frame, app, header);
+        theme::leave_panel();
     }
     if app.view_mode != PlayerView::Split || app.active_tab != SourceTab::YouTube {
         app.ytm.thumbnails.visible(&[], &[], false);
@@ -82,8 +86,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.showing_ytm() {
         let [content, player] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(3)]).areas(body);
+        theme::enter_panel(theme::Panel::List, frame.buffer_mut(), content);
         ytm_view::draw(frame, app, content);
+        theme::enter_panel(theme::Panel::Player, frame.buffer_mut(), player);
         compact_player::draw(frame, app, player);
+        theme::leave_panel();
     } else {
         let footer_height = u16::from(layout.show_footer);
         let root_chunks = Layout::default()
@@ -100,7 +107,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         let footer_area = root_chunks[2];
 
         if app.view_mode != PlayerView::Split {
+            theme::enter_panel(theme::Panel::Player, frame.buffer_mut(), main_area);
             zen_view::draw(frame, app, main_area);
+            theme::leave_panel();
         } else {
             // Плеер и список; ширина, сторона, поля и разделитель — из скина.
             let player = Constraint::Percentage(layout.player_width);
@@ -126,7 +135,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 (cols[1], cols[3])
             };
 
+            theme::enter_panel(theme::Panel::Player, frame.buffer_mut(), player_area);
             player_pane::draw(frame, app, player_area);
+            theme::leave_panel();
 
             let divider = format!(" {} ", theme::divider());
             let vlines: Vec<Line> = (0..cols[2].height)
@@ -139,7 +150,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 .collect();
             frame.render_widget(Paragraph::new(vlines), cols[2]);
 
+            theme::enter_panel(theme::Panel::List, frame.buffer_mut(), list_area);
             list_pane::draw(frame, app, list_area);
+            theme::leave_panel();
         }
 
         if layout.show_footer {
@@ -149,7 +162,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 Paragraph::new(hline).style(Style::default().fg(theme::line())),
                 sep_area,
             );
+            theme::enter_panel(theme::Panel::Footer, frame.buffer_mut(), footer_area);
             draw_footer(frame, app, footer_area);
+            theme::leave_panel();
         } else if status_text(app).is_some() && main_area.height > 0 {
             // Без строки подсказок сообщения всё равно видны — поверх нижней строки.
             let last = Rect {
@@ -162,6 +177,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             draw_footer(frame, app, last);
         }
     }
+
+    // Картинка-фон скина ложится под всё, у чего нет своего фона; окна поверх — без неё.
+    wallpaper::paint(frame.buffer_mut(), full);
 
     let area = full;
     if app.ytm.account.dialog.is_some() {

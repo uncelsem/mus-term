@@ -26,6 +26,12 @@ pub fn handle_event(app: &mut App, evt: Event) {
         Event::Paste(text) => {
             if app.customize.is_some() {
                 crate::ui::customize::paste(app, &text);
+            } else if app.ytm.account.dialog.is_none()
+                && !app.show_folder_picker
+                && crate::ui::customize::is_skin_file(&text)
+            {
+                // Файл скина Winamp, перетащенный в окно плеера.
+                crate::ui::customize::import_dropped(app, &text);
             } else if let Some(crate::app::ytm_account::Dialog::Edit(form)) =
                 &mut app.ytm.account.dialog
             {

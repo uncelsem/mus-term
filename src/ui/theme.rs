@@ -54,7 +54,111 @@ pub struct Skin {
     pub icons: [String; Icon::COUNT],
     /// Раскладка окна.
     pub layout: SkinLayout,
+    /// Картинка-фон, цвета панелей и визуализатора.
+    pub look: SkinLook,
 }
+
+/// Как картинка-фон заполняет окно.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WallpaperFit {
+    /// Заполняет окно целиком, лишнее обрезается.
+    #[default]
+    Cover,
+    /// Растягивается на всё окно.
+    Stretch,
+    /// Повторяется плиткой в исходном размере (пиксель — половина ячейки).
+    Tile,
+    /// Целиком по центру, по краям — цвет фона.
+    Fit,
+}
+
+impl WallpaperFit {
+    pub const ALL: [WallpaperFit; 4] = [
+        WallpaperFit::Cover,
+        WallpaperFit::Stretch,
+        WallpaperFit::Tile,
+        WallpaperFit::Fit,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            WallpaperFit::Cover => "cover",
+            WallpaperFit::Stretch => "stretch",
+            WallpaperFit::Tile => "tile",
+            WallpaperFit::Fit => "fit",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WallpaperFit::Cover => "заполнить",
+            WallpaperFit::Stretch => "растянуть",
+            WallpaperFit::Tile => "плиткой",
+            WallpaperFit::Fit => "целиком",
+        }
+    }
+}
+
+/// Части окна, у которых могут быть свои цвета.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Player,
+    List,
+    Tabs,
+    Footer,
+}
+
+impl Panel {
+    pub const COUNT: usize = 4;
+    pub const ALL: [Panel; Panel::COUNT] = [Panel::Player, Panel::List, Panel::Tabs, Panel::Footer];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Panel::Player => "player",
+            Panel::List => "list",
+            Panel::Tabs => "tabs",
+            Panel::Footer => "footer",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Цвета одной панели; `None` — как у всего окна.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PanelColors {
+    pub background: Option<Color>,
+    pub text: Option<Color>,
+    pub accent: Option<Color>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkinLook {
+    /// Путь к картинке-фону (относительный — от папки скинов); пусто — без картинки.
+    pub wallpaper: String,
+    /// Затемнение картинки, 0–90 %: текст поверх неё должен читаться.
+    pub wallpaper_dim: u8,
+    pub wallpaper_fit: WallpaperFit,
+    pub panels: [PanelColors; Panel::COUNT],
+    /// Цвета визуализатора: низ, верх и пики; `None` — цвета обложки.
+    pub visualizer: [Option<Color>; 3],
+}
+
+impl Default for SkinLook {
+    fn default() -> Self {
+        Self {
+            wallpaper: String::new(),
+            wallpaper_dim: 50,
+            wallpaper_fit: WallpaperFit::Cover,
+            panels: [PanelColors::default(); Panel::COUNT],
+            visualizer: [None; 3],
+        }
+    }
+}
+
+pub const WALLPAPER_DIM_MAX: u8 = 90;
 
 /// Значки, которые скин может заменить.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +356,7 @@ impl Skin {
             rule: "─".into(),
             icons: Default::default(),
             layout: SkinLayout::default(),
+            look: SkinLook::default(),
         }
     }
 
@@ -292,6 +397,7 @@ impl Skin {
             rule: glyphs[3].into(),
             icons: Default::default(),
             layout: SkinLayout::default(),
+            look: SkinLook::default(),
         }
     }
 }
@@ -354,6 +460,7 @@ pub fn builtin() -> Vec<Skin> {
             rule: "-".into(),
             icons: Default::default(),
             layout: SkinLayout::default(),
+            look: SkinLook::default(),
         },
     ]
 }
@@ -378,6 +485,33 @@ struct SkinFile {
     glyphs: SkinGlyphs,
     icons: std::collections::BTreeMap<String, String>,
     layout: LayoutFile,
+    wallpaper: WallpaperFile,
+    panels: std::collections::BTreeMap<String, PanelFile>,
+    visualizer: VisualizerFile,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WallpaperFile {
+    image: Option<String>,
+    dim: Option<u8>,
+    fit: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PanelFile {
+    background: Option<String>,
+    text: Option<String>,
+    accent: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct VisualizerFile {
+    low: Option<String>,
+    high: Option<String>,
+    peak: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -499,6 +633,32 @@ pub fn parse_skin(json: &str, fallback_name: &str) -> Option<Skin> {
     layout.show_tabs = l.tabs.unwrap_or(layout.show_tabs);
     layout.show_footer = l.footer.unwrap_or(layout.show_footer);
     layout.divider = one_glyph(l.divider, &layout.divider);
+    let look = &mut skin.look;
+    let w = file.wallpaper;
+    if let Some(image) = w.image.filter(|i| !i.trim().is_empty()) {
+        look.wallpaper = image.trim().to_owned();
+    }
+    if let Some(dim) = w.dim {
+        look.wallpaper_dim = dim.min(WALLPAPER_DIM_MAX);
+    }
+    if let Some(fit) = w
+        .fit
+        .and_then(|f| WallpaperFit::ALL.into_iter().find(|w| w.key() == f.trim()))
+    {
+        look.wallpaper_fit = fit;
+    }
+    let color = |raw: Option<String>| raw.as_deref().and_then(parse_color);
+    for panel in Panel::ALL {
+        if let Some(file) = file.panels.get(panel.key()) {
+            look.panels[panel.index()] = PanelColors {
+                background: color(file.background.clone()),
+                text: color(file.text.clone()),
+                accent: color(file.accent.clone()),
+            };
+        }
+    }
+    let v = file.visualizer;
+    look.visualizer = [color(v.low), color(v.high), color(v.peak)];
     Some(skin)
 }
 
@@ -557,14 +717,51 @@ pub fn to_json(skin: &Skin) -> String {
         "footer": l.show_footer,
         "divider": l.divider,
     });
-    serde_json::to_string_pretty(&serde_json::json!({
+    let look = &skin.look;
+    let mut root = serde_json::json!({
         "name": skin.name,
         "colors": colors,
         "glyphs": glyphs,
         "icons": icons,
         "layout": layout,
-    }))
-    .unwrap_or_default()
+    });
+    if !look.wallpaper.is_empty() {
+        root["wallpaper"] = serde_json::json!({
+            "image": look.wallpaper,
+            "dim": look.wallpaper_dim,
+            "fit": look.wallpaper_fit.key(),
+        });
+    }
+    let panels: serde_json::Map<String, serde_json::Value> = Panel::ALL
+        .into_iter()
+        .filter_map(|panel| {
+            let c = look.panels[panel.index()];
+            let mut entry = serde_json::Map::new();
+            for (key, value) in [
+                ("background", c.background),
+                ("text", c.text),
+                ("accent", c.accent),
+            ] {
+                if let Some(color) = value {
+                    entry.insert(key.into(), color_text(color).into());
+                }
+            }
+            (!entry.is_empty()).then(|| (panel.key().into(), entry.into()))
+        })
+        .collect();
+    if !panels.is_empty() {
+        root["panels"] = panels.into();
+    }
+    let mut visualizer = serde_json::Map::new();
+    for (key, value) in ["low", "high", "peak"].into_iter().zip(look.visualizer) {
+        if let Some(color) = value {
+            visualizer.insert(key.into(), color_text(color).into());
+        }
+    }
+    if !visualizer.is_empty() {
+        root["visualizer"] = visualizer.into();
+    }
+    serde_json::to_string_pretty(&root).unwrap_or_default()
 }
 
 /// Сохраняет скин в папку `skins`; возвращает путь к файлу.
@@ -604,14 +801,21 @@ fn user_skins(dir: &Path) -> Vec<Skin> {
     let mut paths: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
-            p.extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            p.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("json") || ext.eq_ignore_ascii_case("wsz")
+            })
         })
         .collect();
     paths.sort();
     paths
         .iter()
         .filter_map(|path| {
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("wsz"))
+            {
+                return crate::ui::winamp_skin::import(path);
+            }
             let stem = path.file_stem()?.to_string_lossy().into_owned();
             let raw = std::fs::read_to_string(path).ok()?;
             parse_skin(&raw, &stem)
@@ -656,11 +860,41 @@ fn with<T>(read: impl FnOnce(&Skin) -> T) -> T {
 pub fn current_name() -> String {
     with(|s| s.name.clone())
 }
+thread_local! {
+    static PANEL: std::cell::Cell<Option<Panel>> = const { std::cell::Cell::new(None) };
+}
+
+fn panel_colors() -> Option<PanelColors> {
+    let panel = PANEL.with(std::cell::Cell::get)?;
+    Some(with(|s| s.look.panels[panel.index()]))
+}
+
+/// Дальше рисуется панель `panel`: свои цвета скина и, если задан, её фон.
+pub fn enter_panel(
+    panel: Panel,
+    buffer: &mut ratatui::buffer::Buffer,
+    area: ratatui::layout::Rect,
+) {
+    PANEL.with(|current| current.set(Some(panel)));
+    if let Some(background) = panel_colors().and_then(|c| c.background) {
+        buffer.set_style(area, ratatui::style::Style::new().bg(background));
+    }
+}
+
+/// Панель нарисована: дальше общие цвета окна.
+pub fn leave_panel() {
+    PANEL.with(|current| current.set(None));
+}
+
 pub fn background() -> Option<Color> {
-    with(|s| s.background)
+    panel_colors()
+        .and_then(|c| c.background)
+        .or_else(|| with(|s| s.background))
 }
 pub fn text() -> Color {
-    with(|s| s.text)
+    panel_colors()
+        .and_then(|c| c.text)
+        .unwrap_or_else(|| with(|s| s.text))
 }
 pub fn muted() -> Color {
     with(|s| s.muted)
@@ -678,7 +912,74 @@ pub fn placeholder() -> Color {
     with(|s| s.placeholder)
 }
 pub fn accent() -> Color {
-    with(|s| s.accent)
+    panel_colors()
+        .and_then(|c| c.accent)
+        .unwrap_or_else(|| with(|s| s.accent))
+}
+
+/// Свои цвета визуализатора (низ, верх) вместо цветов обложки.
+pub fn visualizer_colors() -> Option<(crate::core::art::Rgb, crate::core::art::Rgb)> {
+    let [low, high, _] = with(|s| s.look.visualizer);
+    let low = low.and_then(rgb_of);
+    let high = high.and_then(rgb_of);
+    match (low, high) {
+        (None, None) => None,
+        (low, high) => {
+            let low = low.or(high)?;
+            Some((low, high.unwrap_or(low)))
+        }
+    }
+}
+
+/// Цвет пиков визуализатора.
+pub fn visualizer_peak() -> Option<Color> {
+    with(|s| s.look.visualizer[2])
+}
+
+/// Картинка-фон, её затемнение и способ заполнения.
+pub fn wallpaper() -> Option<(PathBuf, u8, WallpaperFit)> {
+    if PLAIN.with(std::cell::Cell::get) {
+        // Текстовая консоль Linux знает 8 цветов: картинку там не показать.
+        return None;
+    }
+    with(|s| {
+        let look = &s.look;
+        if look.wallpaper.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(&look.wallpaper);
+        let path = if path.is_absolute() {
+            path
+        } else {
+            skins_dir().join(path)
+        };
+        Some((path, look.wallpaper_dim, look.wallpaper_fit))
+    })
+}
+
+/// RGB-значение цвета; именованные цвета терминала — по стандартной палитре xterm.
+pub fn rgb_of(color: Color) -> Option<crate::core::art::Rgb> {
+    let (r, g, b) = match color {
+        Color::Rgb(r, g, b) => (r, g, b),
+        Color::Black => (0, 0, 0),
+        Color::Red => (205, 0, 0),
+        Color::Green => (0, 205, 0),
+        Color::Yellow => (205, 205, 0),
+        Color::Blue => (0, 0, 238),
+        Color::Magenta => (205, 0, 205),
+        Color::Cyan => (0, 205, 205),
+        Color::Gray => (229, 229, 229),
+        Color::DarkGray => (127, 127, 127),
+        Color::LightRed => (255, 0, 0),
+        Color::LightGreen => (0, 255, 0),
+        Color::LightYellow => (255, 255, 0),
+        Color::LightBlue => (92, 92, 255),
+        Color::LightMagenta => (255, 0, 255),
+        Color::LightCyan => (0, 255, 255),
+        Color::White => (255, 255, 255),
+        _ => return None,
+    };
+    Some(crate::core::art::Rgb::new(r, g, b))
 }
 pub fn accent_alt() -> Color {
     with(|s| s.accent_alt)
