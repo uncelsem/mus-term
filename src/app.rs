@@ -649,8 +649,9 @@ impl App {
             || (playing && moving_art)
             || settling
         {
-            // 25 кадров в секунду: глазу плавно, а процессору заметно легче, чем 30.
-            40
+            // 15 кадров в секунду: вращение остаётся плавным, а вывод на экран
+            // (и работа самого терминала) почти вдвое легче, чем при 25.
+            66
         } else if playing && self.karaoke_visible() {
             // Подсветка слов в тексте песни должна идти точно в такт.
             100
@@ -1341,7 +1342,7 @@ mod tests {
         app.snapshot.state = TransportState::Playing;
         assert_eq!(
             app.frame_interval(),
-            Duration::from_millis(40),
+            Duration::from_millis(66),
             "крутится обложка"
         );
 
@@ -1358,7 +1359,7 @@ mod tests {
         app.last_playing = Instant::now();
         assert_eq!(
             app.frame_interval(),
-            Duration::from_millis(40),
+            Duration::from_millis(66),
             "после паузы визуализатор ещё затухает"
         );
         app.last_playing = idle;
