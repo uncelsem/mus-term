@@ -30,15 +30,32 @@ const RIGHT: u32 = 20;
 enum Kind {
     /// Окно плейлиста: заголовок «PLAYLIST», кнопки внизу, ползунок справа.
     Playlist,
-    /// Окно без надписей и кнопок (обложка и визуализация).
+    /// Окно без надписей и кнопок (обложка и визуализация) из деталей плейлиста.
     Plain,
+    /// То же окно из `gen.bmp` — рамки «прочих» окон Winamp (медиатека, AVS).
+    General,
 }
 
 impl Kind {
     fn bottom(self) -> u32 {
         match self {
             Kind::Playlist => BOTTOM,
-            Kind::Plain => PLAIN_BOTTOM,
+            Kind::Plain | Kind::General => PLAIN_BOTTOM,
+        }
+    }
+
+    /// Ширина левой и правой боковин.
+    fn sides(self) -> (u32, u32) {
+        match self {
+            Kind::General => (11, 8),
+            _ => (LEFT, RIGHT),
+        }
+    }
+
+    fn sheet(self) -> &'static str {
+        match self {
+            Kind::General => "gen",
+            _ => "pledit",
         }
     }
 }
@@ -115,7 +132,12 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect, sprites: &Sprites) {
     };
 
     if cover.height >= 6 {
-        let inner = window(frame, app, sprites, cover, Kind::Plain, scale, cell);
+        let kind = if sprites.has("gen") {
+            Kind::General
+        } else {
+            Kind::Plain
+        };
+        let inner = window(frame, app, sprites, cover, kind, scale, cell);
         theme::enter_panel(theme::Panel::Player, frame.buffer_mut(), inner);
         let buttons = cover_pane::mode_buttons(app, "Tab:вид".into());
         let modes_height = cover_pane::mode_bar_height(&buttons, inner.width);
@@ -161,8 +183,12 @@ fn window(
     let (cw, ch) = (u32::from(cell.0.max(1)), u32::from(cell.1.max(1)));
     let cells = |pixels: u32, size: u32| ((pixels as f32 * scale) / size as f32).ceil() as u16;
     let (top, bottom) = (cells(TOP, ch).max(1), cells(kind.bottom(), ch).max(1));
-    let (left, right) = (cells(LEFT, cw).max(1), cells(RIGHT, cw).max(1));
-    if !sprites.has("pledit") || rect.width <= left + right + 4 || rect.height <= top + bottom + 2 {
+    let (side_left, side_right) = kind.sides();
+    let (left, right) = (cells(side_left, cw).max(1), cells(side_right, cw).max(1));
+    if !sprites.has(kind.sheet())
+        || rect.width <= left + right + 4
+        || rect.height <= top + bottom + 2
+    {
         return plain_frame(frame, rect);
     }
     let inner = Rect::new(
@@ -181,7 +207,7 @@ fn window(
     // Рамка собирается в пикселях скина и увеличивается до пикселей экрана.
     let screen = (u32::from(rect.width) * cw, u32::from(rect.height) * ch);
     let skin = (
-        ((screen.0 as f32 / scale).round() as u32).max(LEFT + RIGHT + 1),
+        ((screen.0 as f32 / scale).round() as u32).max(side_left + side_right + 1),
         ((screen.1 as f32 / scale).round() as u32).max(TOP + kind.bottom() + 1),
     );
     let look = Look {
@@ -225,7 +251,7 @@ fn window(
     // Четыре полосы вокруг текста — отдельные картинки, ровно по клеткам.
     let base = match kind {
         Kind::Playlist => 0,
-        Kind::Plain => 4,
+        Kind::Plain | Kind::General => 4,
     };
     let strips = [
         Rect::new(rect.x, rect.y, rect.width, top),
@@ -301,6 +327,9 @@ fn running_time(app: &App) -> String {
 
 /// Собирает рамку окна размером `size` пикселей скина; внутри — фон списка.
 fn compose(sprites: &Sprites, look: &Look, size: (u32, u32)) -> RgbaImage {
+    if look.kind == Kind::General {
+        return compose_general(sprites, size);
+    }
     let (w, h) = size;
     let mut out = RgbaImage::from_pixel(w, h, sprites.list_bg);
     let bottom = look.kind.bottom();
@@ -356,7 +385,7 @@ fn compose(sprites: &Sprites, look: &Look, size: (u32, u32)) -> RgbaImage {
             let at = TOP + track * u32::from(look.scroll) / 1000;
             put(&mut out, (52, 53, 8, 18), (w - 15, at));
         }
-        Kind::Plain => {
+        Kind::Plain | Kind::General => {
             // Нижний край — последние строки полосы низа плейлиста.
             let from = BOTTOM - PLAIN_BOTTOM;
             let mut x = 0;
@@ -372,6 +401,63 @@ fn compose(sprites: &Sprites, look: &Look, size: (u32, u32)) -> RgbaImage {
             );
         }
     }
+    out
+}
+
+/// Окно из `gen.bmp`: заголовок из концов и заливок, боковины, низ из двух
+/// половин и заливки между ними — как окна медиатеки и визуализации Winamp.
+fn compose_general(sprites: &Sprites, size: (u32, u32)) -> RgbaImage {
+    let (w, h) = size;
+    let mut out = RgbaImage::from_pixel(w, h, sprites.list_bg);
+    let put = |out: &mut RgbaImage, src: (u32, u32, u32, u32), dst: (u32, u32)| {
+        sprites.draw(out, "gen", src, dst);
+    };
+    let fill = |out: &mut RgbaImage, src: (u32, u32, u32, u32), from: u32, to: u32, y: u32| {
+        let mut x = from;
+        while x < to {
+            put(out, (src.0, src.1, src.2.min(to - x), src.3), (x, y));
+            x += src.2;
+        }
+    };
+    // Заголовок: угол, заливка, конец, середина, конец, заливка, угол.
+    let middle = (w / 2).saturating_sub(50);
+    fill(&mut out, (104, 0, 25, TOP), 25, w.saturating_sub(25), 0);
+    fill(
+        &mut out,
+        (52, 0, 25, TOP),
+        middle + 25,
+        w.saturating_sub(middle + 25),
+        0,
+    );
+    put(&mut out, (26, 0, 25, TOP), (middle, 0));
+    put(
+        &mut out,
+        (78, 0, 25, TOP),
+        (w.saturating_sub(middle + 25), 0),
+    );
+    put(&mut out, (0, 0, 25, TOP), (0, 0));
+    put(&mut out, (130, 0, 25, TOP), (w.saturating_sub(25), 0));
+    // Боковины: повтор, у самого низа — свои нижние куски.
+    let base = h.saturating_sub(PLAIN_BOTTOM);
+    let mut y = TOP;
+    while y < base {
+        put(&mut out, (127, 42, 11, 29), (0, y));
+        put(&mut out, (139, 42, 8, 29), (w.saturating_sub(8), y));
+        y += 29;
+    }
+    if base >= TOP + 24 {
+        put(&mut out, (158, 42, 11, 24), (0, base - 24));
+        put(&mut out, (170, 42, 8, 24), (w.saturating_sub(8), base - 24));
+    }
+    // Низ.
+    fill(&mut out, (127, 72, 25, PLAIN_BOTTOM), 0, w, base);
+    put(&mut out, (0, 42, 125.min(w / 2), PLAIN_BOTTOM), (0, base));
+    let half = 125.min(w - w / 2);
+    put(
+        &mut out,
+        (125 - half, 57, half, PLAIN_BOTTOM),
+        (w - half, base),
+    );
     out
 }
 
