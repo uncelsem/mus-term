@@ -1384,6 +1384,8 @@ mod tests {
         open(&mut app);
         assert_eq!(rows()[app.customize.as_ref().unwrap().focus], Row::Preset);
         handle_key(&mut app, key(KeyCode::Down));
+        assert_eq!(rows()[app.customize.as_ref().unwrap().focus], Row::ImportSkin);
+        handle_key(&mut app, key(KeyCode::Down));
         assert_eq!(
             rows()[app.customize.as_ref().unwrap().focus],
             Row::Color(Role::Background),
