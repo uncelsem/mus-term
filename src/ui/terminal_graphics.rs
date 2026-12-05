@@ -237,7 +237,7 @@ impl SurfaceState {
 }
 
 /// Готовые картинки для терминала: текущая обложка, её кадры вращения и карточки на экране.
-const CACHE_BYTES: usize = 12 * 1024 * 1024;
+const CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 struct Encoder {
     covers: Sender<Job>,
@@ -300,6 +300,8 @@ pub struct GraphicsManager {
     frame: u64,
     enabled: bool,
     invalidated: bool,
+    /// Картинки GDI, увеличенные до размера области: (serial кадра, размер, BGRA).
+    scaled: HashMap<Surface, (u64, (u32, u32), Vec<u8>)>,
 }
 
 impl GraphicsManager {
@@ -318,7 +320,16 @@ impl GraphicsManager {
     pub fn invalidate(&mut self) {
         self.invalidated = true;
         self.wanted.clear();
-        self.surfaces.clear();
+        if self.caps.protocol == GraphicsProtocol::Gdi {
+            // В консоли Windows готовые кадры остаются верными: держим их, пока не
+            // придут новые, чтобы картинка не пропадала и не мигала.
+            for state in self.surfaces.values_mut() {
+                state.pending = None;
+                state.last_submit = None;
+            }
+        } else {
+            self.surfaces.clear();
+        }
         if let Some(encoder) = &self.encoder {
             encoder.epoch.fetch_add(1, Ordering::Relaxed);
         }
@@ -449,11 +460,11 @@ impl GraphicsManager {
             // A terminal paints Sixel bands in groups of six pixels.
             (width, sixel_height(height))
         } else {
-            // GDI растягивает картинку на всю область сам: кадрам вращения хватает
+            // Кадры вращения в GDI плавно увеличиваются при выводе: им хватает
             // небольшого размера (72 кадра помещаются в кэш), статичной — побольше.
             let animated = request.mode != CoverMode::StaticGlow;
             let limit = match protocol {
-                GraphicsProtocol::Gdi if animated => 192,
+                GraphicsProtocol::Gdi if animated => 400,
                 GraphicsProtocol::Gdi => 720,
                 _ => 400,
             };
@@ -530,9 +541,13 @@ impl GraphicsManager {
         };
         let previous = self.active.get(&request.surface);
         let same_cycle = ready.key.cycle() == cycle;
-        let cover_transition = matches!(request.surface, Surface::Cover | Surface::Compact)
-            && previous.is_some_and(|p| p.rect == request.rect);
-        if ready.key.size != key.size || !(same_cycle || cover_transition) {
+        let cover = matches!(request.surface, Surface::Cover | Surface::Compact);
+        let cover_transition = cover && previous.is_some_and(|p| p.rect == request.rect);
+        // GDI растягивает кадр на любую область: пока считается кадр нового размера
+        // или новой обложки, показываем прежний, а не пустое место.
+        let gdi_hold =
+            protocol == GraphicsProtocol::Gdi && (cover || ready.key.texture == key.texture);
+        if !gdi_hold && (ready.key.size != key.size || !(same_cycle || cover_transition)) {
             return false;
         }
         let id = previous
@@ -571,6 +586,28 @@ impl GraphicsManager {
     /// On terminals without image deletion, clear and draw the text buffer again
     /// when a placement leaves its old rectangle.
     pub fn prepare_output(&mut self, mut writer: impl Write) -> io::Result<bool> {
+        if self.caps.protocol == GraphicsProtocol::Gdi {
+            // Вместо очистки всего экрана (она мигает) консоль перерисовывает текст
+            // только там, где картинка была, но больше не стоит.
+            let stale: Vec<Rect> = self
+                .active
+                .iter()
+                .filter(|(surface, placement)| {
+                    self.wanted
+                        .get(surface)
+                        .is_none_or(|next| next.rect != placement.rect)
+                })
+                .map(|(_, placement)| placement.rect)
+                .collect();
+            if let (false, Some(cell)) = (stale.is_empty(), self.caps.cell) {
+                let keep: Vec<Rect> = self.wanted.values().map(|p| p.rect).collect();
+                gdi::repaint(&stale, &keep, cell);
+            }
+            self.active
+                .retain(|surface, previous| self.wanted.get(surface) == Some(previous));
+            self.invalidated = false;
+            return Ok(false);
+        }
         let clear = self.requires_clear();
         if self.caps.protocol == GraphicsProtocol::Kitty {
             if self.invalidated && !self.active.is_empty() {
@@ -602,8 +639,32 @@ impl GraphicsManager {
             // выводим все картинки на каждом кадре.
             writer.flush()?;
             if let Some(cell) = self.caps.cell {
+                self.scaled
+                    .retain(|surface, _| self.wanted.contains_key(surface));
                 for (surface, placement) in &self.wanted {
-                    if let Some(ready) = self.surfaces.get(surface).and_then(|s| s.ready.as_ref()) {
+                    let Some(ready) = self.surfaces.get(surface).and_then(|s| s.ready.as_ref())
+                    else {
+                        continue;
+                    };
+                    let dest = (
+                        u32::from(placement.rect.width) * u32::from(cell.0),
+                        u32::from(placement.rect.height) * u32::from(cell.1),
+                    );
+                    // Растягивая картинку, Windows повторяет пиксели, и крупная обложка
+                    // выходит лесенкой. Увеличиваем сами, с плавной интерполяцией.
+                    if dest.0 > ready.key.size.0 || dest.1 > ready.key.size.1 {
+                        let entry = self
+                            .scaled
+                            .entry(*surface)
+                            .or_insert_with(|| (u64::MAX, (0, 0), Vec::new()));
+                        if entry.0 != ready.serial || entry.1 != dest {
+                            upscale_bgra(&ready.data, ready.key.size, dest, &mut entry.2);
+                            entry.0 = ready.serial;
+                            entry.1 = dest;
+                        }
+                        gdi::blit(placement.rect, cell, dest, &entry.2);
+                    } else {
+                        self.scaled.remove(surface);
                         gdi::blit(placement.rect, cell, ready.key.size, &ready.data);
                     }
                 }
@@ -660,6 +721,39 @@ pub fn erase_all(protocol: GraphicsProtocol, mut writer: impl Write) -> io::Resu
     writer.flush()
 }
 
+/// Билинейное увеличение картинки BGRA (`src` размером `from`) до размера `to`.
+fn upscale_bgra(src: &[u8], from: (u32, u32), to: (u32, u32), out: &mut Vec<u8>) {
+    let (sw, sh) = (from.0 as usize, from.1 as usize);
+    let (dw, dh) = (to.0 as usize, to.1 as usize);
+    out.clear();
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 || src.len() < sw * sh * 4 {
+        return;
+    }
+    out.resize(dw * dh * 4, 0);
+    // Координаты в 1/256 пикселя, центры пикселей совпадают у обеих картинок.
+    let axis = |d: usize, s: usize, n: usize| -> (usize, usize, u32) {
+        let pos = ((2 * d + 1) * s * 256 / (2 * n)).saturating_sub(128);
+        let i = (pos >> 8).min(s - 1);
+        (i, (i + 1).min(s - 1), (pos & 255) as u32)
+    };
+    let xs: Vec<_> = (0..dw).map(|x| axis(x, sw, dw)).collect();
+    for y in 0..dh {
+        let (y0, y1, fy) = axis(y, sh, dh);
+        let row0 = &src[y0 * sw * 4..(y0 + 1) * sw * 4];
+        let row1 = &src[y1 * sw * 4..(y1 + 1) * sw * 4];
+        let line = &mut out[y * dw * 4..(y + 1) * dw * 4];
+        for (pixel, &(x0, x1, fx)) in line.chunks_exact_mut(4).zip(&xs) {
+            for c in 0..4 {
+                let top =
+                    u32::from(row0[x0 * 4 + c]) * (256 - fx) + u32::from(row0[x1 * 4 + c]) * fx;
+                let bottom =
+                    u32::from(row1[x0 * 4 + c]) * (256 - fx) + u32::from(row1[x1 * 4 + c]) * fx;
+                pixel[c] = ((top * (256 - fy) + bottom * fy + 32768) >> 16) as u8;
+            }
+        }
+    }
+}
+
 const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
 
 /// Рисование картинок прямо в окно старой консоли Windows.
@@ -667,10 +761,53 @@ const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
 mod gdi {
     use ratatui::layout::Rect;
     use windows_sys::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, HALFTONE, ReleaseDC, SRCCOPY,
-        SetBrushOrgEx, SetStretchBltMode, StretchDIBits,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CombineRgn, CreateRectRgn, DIB_RGB_COLORS,
+        DeleteObject, GetDC, HALFTONE, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW, RGN_DIFF, RGN_OR,
+        RedrawWindow, ReleaseDC, SRCCOPY, SetBrushOrgEx, SetStretchBltMode, StretchDIBits,
     };
     use windows_sys::Win32::System::Console::GetConsoleWindow;
+
+    fn pixels(rect: Rect, cell: (u16, u16)) -> (i32, i32, i32, i32) {
+        let (cw, ch) = (i32::from(cell.0), i32::from(cell.1));
+        (
+            i32::from(rect.x) * cw,
+            i32::from(rect.y) * ch,
+            i32::from(rect.right()) * cw,
+            i32::from(rect.bottom()) * ch,
+        )
+    }
+
+    /// Консоль сразу перерисовывает свой текст в `stale` (кроме `keep`, где сейчас
+    /// встанет новая картинка): остатки старой картинки исчезают без мигания экрана.
+    pub(super) fn repaint(stale: &[Rect], keep: &[Rect], cell: (u16, u16)) {
+        unsafe {
+            let window = GetConsoleWindow();
+            if window.is_null() {
+                return;
+            }
+            let region = CreateRectRgn(0, 0, 0, 0);
+            if region.is_null() {
+                return;
+            }
+            for (list, mode) in [(stale, RGN_OR), (keep, RGN_DIFF)] {
+                for rect in list {
+                    let (l, t, r, b) = pixels(*rect, cell);
+                    let part = CreateRectRgn(l, t, r, b);
+                    if !part.is_null() {
+                        CombineRgn(region, region, part, mode);
+                        DeleteObject(part);
+                    }
+                }
+            }
+            RedrawWindow(
+                window,
+                std::ptr::null(),
+                region,
+                RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW,
+            );
+            DeleteObject(region);
+        }
+    }
 
     /// `pixels`: BGRA сверху вниз размером `size`; `rect` в ячейках, `cell` — ячейка в пикселях.
     pub(super) fn blit(rect: Rect, cell: (u16, u16), size: (u32, u32), pixels: &[u8]) {
@@ -734,6 +871,13 @@ mod gdi {
 
 #[cfg(not(windows))]
 mod gdi {
+    pub(super) fn repaint(
+        _stale: &[ratatui::layout::Rect],
+        _keep: &[ratatui::layout::Rect],
+        _cell: (u16, u16),
+    ) {
+    }
+
     pub(super) fn blit(
         _rect: ratatui::layout::Rect,
         _cell: (u16, u16),
@@ -1372,6 +1516,50 @@ mod tests {
         assert_eq!(restored.glyph_palette, GlyphPalette::Pixel);
         press(&mut app);
         assert_eq!(app.config.glyph_palette, GlyphPalette::Ascii);
+    }
+
+    #[test]
+    fn gdi_spin_frame_at_400px_fits_the_frame_budget() {
+        let texture = CoverTexture::procedural(7);
+        for mode in [CoverMode::Spin3D, CoverMode::Disc] {
+            let start = Instant::now();
+            let image = texture.raster(400, 400, mode, 0.7);
+            let data = encode(GraphicsProtocol::Gdi, image, mode, [12; 3]).unwrap();
+            let elapsed = start.elapsed();
+            eprintln!("{mode:?} 400px: {elapsed:?}");
+            assert_eq!(data.len(), 400 * 400 * 4);
+            let budget = if cfg!(debug_assertions) { 2000 } else { 60 };
+            assert!(
+                elapsed < Duration::from_millis(budget),
+                "{mode:?}: {elapsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn gdi_upscale_is_smooth_and_keeps_corners() {
+        // 2×1: чёрный и белый пиксель → 8×1 даёт плавный переход без ступенек.
+        let src = [0, 0, 0, 255, 255, 255, 255, 255];
+        let mut out = Vec::new();
+        upscale_bgra(&src, (2, 1), (8, 1), &mut out);
+        let row: Vec<u8> = out.chunks(4).map(|p| p[0]).collect();
+        assert_eq!(row[0], 0);
+        assert_eq!(row[7], 255);
+        assert!(row.windows(2).all(|w| w[0] <= w[1]), "{row:?}");
+        let distinct = row.iter().collect::<std::collections::HashSet<_>>().len();
+        assert!(distinct >= 5, "переход плавный: {row:?}");
+        assert!(out.chunks(4).all(|p| p[3] == 255));
+        // Большое увеличение укладывается в бюджет кадра.
+        let big = vec![128u8; 224 * 224 * 4];
+        let start = Instant::now();
+        upscale_bgra(&big, (224, 224), (900, 900), &mut out);
+        let budget = if cfg!(debug_assertions) { 2000 } else { 40 };
+        assert!(
+            start.elapsed() < Duration::from_millis(budget),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(out.len(), 900 * 900 * 4);
     }
 
     #[test]

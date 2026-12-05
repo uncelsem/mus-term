@@ -612,7 +612,9 @@ impl CoverRenderer {
             0.0
         } else {
             match mode {
-                CoverMode::Disc | CoverMode::Spin3D => 0.95,
+                // 72 кадра на оборот при 15 кадрах в секунду: каждый кадр — новый угол,
+                // без повторов, из-за которых вращение казалось медленным и дёрганым.
+                CoverMode::Disc | CoverMode::Spin3D => 1.31,
                 CoverMode::StaticGlow => 0.0,
             }
         };

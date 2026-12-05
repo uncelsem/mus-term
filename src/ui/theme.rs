@@ -402,14 +402,6 @@ pub fn set(skin: Skin) {
     CURRENT.with(|current| *current.borrow_mut() = skin);
 }
 
-/// Следующий скин после текущего (по кругу).
-pub fn next_name() -> String {
-    let skins = available();
-    let current = current_name();
-    let index = skins.iter().position(|s| s.name == current).unwrap_or(0);
-    skins[(index + 1) % skins.len()].name.clone()
-}
-
 fn with<T>(read: impl FnOnce(&Skin) -> T) -> T {
     CURRENT.with(|current| read(&current.borrow()))
 }
