@@ -13,12 +13,19 @@ $BinDir = Join-Path $env:LOCALAPPDATA "music-cli"
 $ExePath = Join-Path $BinDir "music.exe"
 # 32-bit Windows gets its own build; the installed file is music.exe either way.
 $Asset = if ([Environment]::Is64BitOperatingSystem) { "music.exe" } else { "music-x86.exe" }
-$DownloadUrl = "https://github.com/$Owner/$Repo/releases/latest/download/$Asset"
+# Pinned to build 55: newer unsigned builds are stopped by Smart App Control.
+# Set MUS_TERM_VERSION (e.g. "latest" or "v0.4.0-build.60") to choose another.
+$Version = if ($env:MUS_TERM_VERSION) { $env:MUS_TERM_VERSION } else { "v0.4.0-build.55" }
+$DownloadUrl = if ($Version -eq "latest") {
+    "https://github.com/$Owner/$Repo/releases/latest/download/$Asset"
+} else {
+    "https://github.com/$Owner/$Repo/releases/download/$Version/$Asset"
+}
 
 Write-Host "Installing mus-term..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
-Write-Host "Downloading latest $Asset from GitHub Releases..." -ForegroundColor DarkGray
+Write-Host "Downloading $Asset ($Version) from GitHub Releases..." -ForegroundColor DarkGray
 $TmpPath = "$ExePath.tmp"
 Invoke-WebRequest -Uri $DownloadUrl -OutFile $TmpPath -UseBasicParsing
 # Replacing the file fails while the old player is running.
