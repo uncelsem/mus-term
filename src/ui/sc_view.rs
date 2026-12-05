@@ -146,7 +146,11 @@ pub fn draw_grid(frame: &mut Frame, app: &mut App, area: Rect) {
         };
         let icons = app.icon_set();
         let (badge, badge_style) = heart_glyph(heart, icons);
-        let marker = if is_playing { "▶ " } else { "" };
+        let marker = if is_playing {
+            theme::row_prefix(true, false)
+        } else {
+            String::new()
+        };
         let title = format!("{marker}{}", card.title);
         let title_width = rect.width.saturating_sub(2);
         let meta_y = cover.bottom();

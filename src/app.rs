@@ -98,6 +98,8 @@ pub struct App {
     /// Пока идёт скан, список пересобирается не чаще раза в секунду.
     reindex_pending: bool,
     last_reindex: Option<std::time::Instant>,
+    /// Трек, на который курсор списка встал вслед за музыкой в последний раз.
+    followed_track: Option<TrackId>,
     pub scanned_count: usize,
     pub roots: Vec<PathBuf>,
 
@@ -180,6 +182,7 @@ impl App {
             config.output_mode,
         )?;
         crate::ui::theme::apply(&config.skin);
+        crate::ui::keybinds::apply(&config.keys);
         let crossfade = std::time::Duration::from_secs(u64::from(config.crossfade_secs));
         let _ = audio.cmd_tx.send(AudioCommand::SetCrossfade(crossfade));
         let mut app = Self::with_audio(config, audio, AudioAnalyzer::new(analysis_cons, out_rate));
@@ -236,6 +239,7 @@ impl App {
             scanning: false,
             reindex_pending: false,
             last_reindex: None,
+            followed_track: None,
             scanned_count: 0,
             roots: Vec::new(),
             tracks_by_id: HashMap::new(),
@@ -587,6 +591,18 @@ impl App {
     }
 
     pub fn select_track_in_list(&mut self, id: TrackId) {
+        // Курсор идёт за музыкой, только если стоял на игравшем треке: пока
+        // листаешь список стрелками, смена трека не уводит выделение.
+        let cursor = self
+            .local_rows
+            .get(self.selected_idx)
+            .and_then(|row| row.track);
+        if let Some(previous) = self.followed_track.replace(id)
+            && cursor != Some(previous)
+            && cursor != Some(id)
+        {
+            return;
+        }
         let selected = if let Some(slot) = self.queue.original_slot_for_local(&self.visible_ids)
             && self.visible_ids.get(slot) == Some(&id)
         {

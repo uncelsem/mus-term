@@ -99,13 +99,17 @@ fn draw_track_info(frame: &mut Frame, app: &mut App, artist_area: Rect, title_ar
 fn draw_controls(frame: &mut Frame, app: &mut App, btn_area: Rect, aux_area: Rect) {
     let icons = ControlIcons::for_set(app.icon_set());
     let is_playing = app.snapshot.state == TransportState::Playing;
-    let play_glyph = if is_playing { "||" } else { icons.play };
+    let play_glyph = if is_playing {
+        icons.pause.as_str()
+    } else {
+        icons.play.as_str()
+    };
 
     // Clean borderless CLI controls, evenly spaced and centered
     let w_seek = cells("-10") + 2;
-    let w_prev = cells(icons.previous) + 2;
-    let w_next = cells(icons.next) + 2;
-    let w_play = cells(icons.play).max(cells("||")) + 2;
+    let w_prev = cells(&icons.previous) + 2;
+    let w_next = cells(&icons.next) + 2;
+    let w_play = cells(&icons.play).max(cells(&icons.pause)) + 2;
     let gap: u16 = 2;
     let total_w = 2 * w_seek + w_prev + w_play + w_next + 4 * gap;
     let left_pad = btn_area.width.saturating_sub(total_w) / 2;
@@ -145,7 +149,7 @@ fn draw_controls(frame: &mut Frame, app: &mut App, btn_area: Rect, aux_area: Rec
         btns[1],
     );
     frame.render_widget(
-        Paragraph::new(icons.previous)
+        Paragraph::new(icons.previous.as_str())
             .style(normal)
             .alignment(Alignment::Center),
         btns[3],
@@ -157,7 +161,7 @@ fn draw_controls(frame: &mut Frame, app: &mut App, btn_area: Rect, aux_area: Rec
         btns[5],
     );
     frame.render_widget(
-        Paragraph::new(icons.next)
+        Paragraph::new(icons.next.as_str())
             .style(normal)
             .alignment(Alignment::Center),
         btns[7],

@@ -1,4 +1,5 @@
-//! Меню кастомизации (`T`): скин, каждый цвет и символ интерфейса, вид плеера.
+//! Меню кастомизации (`T`): скин, каждый цвет, символ и значок интерфейса,
+//! раскладка окна, вид плеера и клавиши.
 //!
 //! Панель стоит у правого края, поэтому плеер за ней виден целиком и каждое
 //! изменение сразу видно вживую. Свои правки сохраняются скином «Свой» в папку
@@ -6,8 +7,9 @@
 
 use crate::app::App;
 use crate::ui::hitboxes::{HitAction, HitLayer};
+use crate::ui::keybinds::{self, Action};
 use crate::ui::text_input::TextField;
-use crate::ui::theme::{self, Skin};
+use crate::ui::theme::{self, Icon, PLAYER_WIDTH_RANGE, Skin, WindowFrame};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -144,6 +146,111 @@ impl Glyph {
     }
 }
 
+/// Готовые варианты значков; пустая строка — значок по умолчанию.
+fn icon_choices(icon: Icon) -> &'static [&'static str] {
+    match icon {
+        Icon::Play => &["", "▶", "►", "▷", ">", "♪"],
+        Icon::Pause => &["", "||", "❚❚", "▮▮", "‖", "="],
+        Icon::Previous => &["", "|◀", "◀◀", "<<", "|<", "«", "⇤"],
+        Icon::Next => &["", "▶|", "▶▶", ">>", ">|", "»", "⇥"],
+        Icon::ShuffleOff => &["", "⇉", "→", "--", "·", "~"],
+        Icon::ShuffleOn => &["", "⤨", "⇄", "✕", "X", "≈"],
+        Icon::RepeatOff => &["", "↻", "-", "·", "○"],
+        Icon::RepeatAll => &["", "↻", "⟳", "R", "∞", "●"],
+        Icon::RepeatOne => &["", "①", "1", "¹", "⟲"],
+        Icon::HeartOn => &["", "♥", "★", "●", "*", "✓", "♪"],
+        Icon::HeartOff => &["", "♡", "☆", "○", "o", "·", "-"],
+        Icon::Cursor => &["", ">", "›", "»", "▸", "→", "*", "●"],
+        Icon::Playing => &["", "▶", "♪", "♫", "►", "*", "●", "~"],
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayoutOption {
+    Frame,
+    PlayerWidth,
+    PlayerSide,
+    Margin,
+    Tabs,
+    Footer,
+    Divider,
+}
+
+impl LayoutOption {
+    const ALL: [LayoutOption; 7] = [
+        LayoutOption::Frame,
+        LayoutOption::PlayerWidth,
+        LayoutOption::PlayerSide,
+        LayoutOption::Margin,
+        LayoutOption::Tabs,
+        LayoutOption::Footer,
+        LayoutOption::Divider,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            LayoutOption::Frame => "Рамка окна",
+            LayoutOption::PlayerWidth => "Ширина плеера",
+            LayoutOption::PlayerSide => "Плеер",
+            LayoutOption::Margin => "Поля по бокам",
+            LayoutOption::Tabs => "Вкладки сверху",
+            LayoutOption::Footer => "Подсказки снизу",
+            LayoutOption::Divider => "Разделитель колонок",
+        }
+    }
+
+    fn value(self, layout: &theme::SkinLayout) -> String {
+        let on = |v: bool| if v { "вкл" } else { "выкл" }.to_owned();
+        match self {
+            LayoutOption::Frame => layout.frame.label().into(),
+            LayoutOption::PlayerWidth => format!("{}%", layout.player_width),
+            LayoutOption::PlayerSide => if layout.player_right {
+                "справа"
+            } else {
+                "слева"
+            }
+            .into(),
+            LayoutOption::Margin => layout.margin.to_string(),
+            LayoutOption::Tabs => on(layout.show_tabs),
+            LayoutOption::Footer => on(layout.show_footer),
+            LayoutOption::Divider if layout.divider.trim().is_empty() => "нет".into(),
+            LayoutOption::Divider => layout.divider.repeat(3),
+        }
+    }
+
+    fn change(self, layout: &mut theme::SkinLayout, step: isize) {
+        let cycle =
+            |len: usize, index: usize| (index as isize + step).rem_euclid(len as isize) as usize;
+        match self {
+            LayoutOption::Frame => {
+                let all = WindowFrame::ALL;
+                let index = all.iter().position(|f| *f == layout.frame).unwrap_or(0);
+                layout.frame = all[cycle(all.len(), index)];
+            }
+            LayoutOption::PlayerWidth => {
+                let next = layout.player_width as isize + 5 * step;
+                layout.player_width =
+                    next.clamp(PLAYER_WIDTH_RANGE.0 as isize, PLAYER_WIDTH_RANGE.1 as isize) as u16;
+            }
+            LayoutOption::PlayerSide => layout.player_right = !layout.player_right,
+            LayoutOption::Margin => {
+                layout.margin =
+                    (layout.margin as isize + step).clamp(0, theme::MARGIN_MAX as isize) as u16;
+            }
+            LayoutOption::Tabs => layout.show_tabs = !layout.show_tabs,
+            LayoutOption::Footer => layout.show_footer = !layout.show_footer,
+            LayoutOption::Divider => {
+                const CHOICES: [&str; 7] = ["│", "┃", "║", "┆", "|", "░", " "];
+                let index = CHOICES
+                    .iter()
+                    .position(|c| *c == layout.divider)
+                    .unwrap_or(0);
+                layout.divider = CHOICES[cycle(CHOICES.len(), index)].into();
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ViewOption {
     PlayerView,
@@ -220,7 +327,11 @@ enum Row {
     Preset,
     Color(Role),
     Glyph(Glyph),
+    Icon(Icon),
+    Layout(LayoutOption),
     View(ViewOption),
+    Key(Action),
+    ResetKeys,
     Save,
     Reset,
     Close,
@@ -237,8 +348,15 @@ fn rows() -> Vec<Row> {
     rows.extend(Role::ALL.map(Row::Color));
     rows.push(Row::Section("Символы"));
     rows.extend(Glyph::ALL.map(Row::Glyph));
+    rows.push(Row::Section("Значки"));
+    rows.extend(Icon::ALL.map(Row::Icon));
+    rows.push(Row::Section("Раскладка"));
+    rows.extend(LayoutOption::ALL.map(Row::Layout));
     rows.push(Row::Section("Вид"));
     rows.extend(ViewOption::ALL.map(Row::View));
+    rows.push(Row::Section("Клавиши"));
+    rows.extend(Action::ALL.map(Row::Key));
+    rows.push(Row::ResetKeys);
     rows.push(Row::Section(""));
     rows.extend([Row::Save, Row::Reset, Row::Close]);
     rows
@@ -289,8 +407,10 @@ fn color_name(color: Color) -> String {
 pub struct CustomizeState {
     focus: usize,
     scroll: usize,
-    /// Ввод цвета `#rrggbb` для выбранной строки.
+    /// Ввод цвета `#rrggbb` или своего значка для выбранной строки.
     hex: Option<TextField>,
+    /// Ждём клавишу для выбранного действия.
+    capture: bool,
     /// Есть несохранённые правки цветов или символов.
     dirty: bool,
 }
@@ -395,9 +515,51 @@ fn change(app: &mut App, row: Row, step: isize) {
                 *slot = choices[next].to_owned();
             });
         }
+        Row::Icon(icon) => {
+            let choices = icon_choices(icon);
+            let current = theme::icon(icon).unwrap_or_default();
+            let index = choices.iter().position(|c| *c == current);
+            let next = match index {
+                Some(i) => (i as isize + step).rem_euclid(choices.len() as isize) as usize,
+                None => 0,
+            };
+            edit(app, |skin| {
+                skin.icons[icon_index(icon)] = choices[next].to_owned()
+            });
+        }
+        Row::Layout(option) => {
+            edit(app, |skin| option.change(&mut skin.layout, step));
+            app.hitboxes.invalidate();
+        }
         Row::View(option) => option.cycle(app),
-        Row::Section(_) | Row::Save | Row::Reset | Row::Close => {}
+        Row::Section(_) | Row::Key(_) | Row::ResetKeys | Row::Save | Row::Reset | Row::Close => {}
     }
+}
+
+fn icon_index(icon: Icon) -> usize {
+    Icon::ALL.iter().position(|i| *i == icon).unwrap_or(0)
+}
+
+fn set_key(app: &mut App, action: Action, code: KeyCode) {
+    if keybinds::reserved(code) {
+        app.set_status("Esc, Enter, стрелки ↑↓ и Backspace заняты меню и списками");
+        return;
+    }
+    keybinds::assign(&mut app.config.keys, action, code);
+    keybinds::apply(&app.config.keys);
+    app.persist_config();
+    app.set_status(format!(
+        "{} — клавиша {}",
+        action.label(),
+        keybinds::key_name(code)
+    ));
+}
+
+fn reset_keys(app: &mut App) {
+    app.config.keys.clear();
+    keybinds::apply(&app.config.keys);
+    app.persist_config();
+    app.set_status("Клавиши сброшены");
 }
 
 fn activate(app: &mut App, row: Row) {
@@ -414,6 +576,19 @@ fn activate(app: &mut App, row: Row) {
                 state.hex = Some(field);
             }
         }
+        Row::Icon(icon) => {
+            let mut field = TextField::default();
+            field.set(&theme::icon(icon).unwrap_or_default());
+            if let Some(state) = &mut app.customize {
+                state.hex = Some(field);
+            }
+        }
+        Row::Key(_) => {
+            if let Some(state) = &mut app.customize {
+                state.capture = true;
+            }
+        }
+        Row::ResetKeys => reset_keys(app),
         Row::Save => save_custom(app, true),
         Row::Reset => switch_preset_to(app, &Skin::terminal().name),
         Row::Close => close(app),
@@ -454,16 +629,41 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
     };
     let focus_row = rows[state.focus];
 
-    // Ввод своего цвета.
+    // Ожидание новой клавиши для действия.
+    if state.capture {
+        if key.kind == crossterm::event::KeyEventKind::Release {
+            return;
+        }
+        state.capture = false;
+        if key.code == KeyCode::Esc {
+            return;
+        }
+        if let (Row::Key(action), Some(code)) = (focus_row, crate::ui::keymap::command_key(key)) {
+            set_key(app, action, code);
+        }
+        return;
+    }
+
+    // Ввод своего цвета или значка.
     if let Some(field) = &mut state.hex {
         match key.code {
             KeyCode::Esc => state.hex = None,
             KeyCode::Enter => {
-                let text = field.as_str().trim().to_owned();
+                let text = field.as_str().to_owned();
                 state.hex = None;
-                match (focus_row, parse_hex(&text)) {
-                    (Row::Color(role), Some(color)) => edit(app, |skin| role.set(skin, color)),
-                    _ => app.set_status("Цвет пишется как #rrggbb, например #ff8c1a"),
+                match focus_row {
+                    Row::Color(role) => match parse_hex(text.trim()) {
+                        Some(color) => edit(app, |skin| role.set(skin, color)),
+                        None => app.set_status("Цвет пишется как #rrggbb, например #ff8c1a"),
+                    },
+                    Row::Icon(icon) if text.is_empty() || theme::valid_icon(icon, &text) => {
+                        edit(app, |skin| skin.icons[icon_index(icon)] = text);
+                    }
+                    Row::Icon(icon) => app.set_status(format!(
+                        "Значок должен занимать не больше {} ячеек",
+                        icon.max_cells()
+                    )),
+                    _ => {}
                 }
             }
             _ => {
@@ -480,6 +680,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         Some(KeyCode::Left) => change(app, focus_row, -1),
         Some(KeyCode::Right) => change(app, focus_row, 1),
         Some(KeyCode::Enter | KeyCode::Char(' ')) => activate(app, focus_row),
+        Some(KeyCode::Backspace | KeyCode::Delete) => match focus_row {
+            Row::Key(action) => set_key(app, action, action.default_key()),
+            Row::Icon(icon) => edit(app, |skin| skin.icons[icon_index(icon)].clear()),
+            _ => {}
+        },
         Some(KeyCode::Char('s' | 'S')) => save_custom(app, true),
         _ => {}
     }
@@ -510,9 +715,15 @@ pub fn click(app: &mut App, index: usize, back: bool) {
     if let Some(state) = &mut app.customize {
         state.focus = index;
         state.hex = None;
+        state.capture = false;
     }
     match row {
-        Row::Color(_) | Row::Glyph(_) | Row::View(_) | Row::Preset => {
+        Row::Color(_)
+        | Row::Glyph(_)
+        | Row::Icon(_)
+        | Row::Layout(_)
+        | Row::View(_)
+        | Row::Preset => {
             change(app, row, if back { -1 } else { 1 });
         }
         other => activate(app, other),
@@ -573,6 +784,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         .max((state.focus + 1).saturating_sub(visible));
     let (focus, scroll) = (state.focus, state.scroll);
     let editing = state.hex.as_ref().map(|f| f.as_str().to_owned());
+    let capturing = state.capture;
 
     let label_width = 24usize;
     for (offset, (index, row)) in rows
@@ -633,6 +845,54 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                     )],
                 )
             }
+            Row::Icon(icon) => {
+                let value = if focused && let Some(text) = &editing {
+                    Span::styled(format!("{text}▌"), Style::new().fg(skin.warning))
+                } else {
+                    let current = &skin.icons[icon_index(icon)];
+                    let shown = if current.is_empty() {
+                        "авто".to_owned()
+                    } else {
+                        current.clone()
+                    };
+                    Span::styled(format!("‹ {shown} ›"), Style::new().fg(skin.accent))
+                };
+                value_line(marker, icon.label(), label_width, label_style, vec![value])
+            }
+            Row::Layout(option) => value_line(
+                marker,
+                option.label(),
+                label_width,
+                label_style,
+                vec![Span::styled(
+                    format!("‹ {} ›", option.value(&skin.layout)),
+                    Style::new().fg(skin.muted),
+                )],
+            ),
+            Row::Key(action) => {
+                let value = if focused && capturing {
+                    Span::styled("нажми клавишу…", Style::new().fg(skin.warning))
+                } else {
+                    let code = keybinds::key_for(&app.config.keys, action);
+                    let style = if code == action.default_key() {
+                        Style::new().fg(skin.muted)
+                    } else {
+                        Style::new().fg(skin.accent)
+                    };
+                    Span::styled(format!("[ {} ]", keybinds::key_name(code)), style)
+                };
+                value_line(
+                    marker,
+                    action.label(),
+                    label_width,
+                    label_style,
+                    vec![value],
+                )
+            }
+            Row::ResetKeys => Line::from(Span::styled(
+                format!("{marker}[ Вернуть клавиши по умолчанию ]"),
+                label_style,
+            )),
             Row::View(option) => value_line(
                 marker,
                 option.label(),
@@ -664,10 +924,20 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         }
     }
 
-    let hint = if editing.is_some() {
+    let hint = if capturing {
+        "Нажми новую клавишу · Esc — отмена"
+    } else if editing.is_some() {
         "Enter — применить · Esc — отмена"
     } else {
-        "↑↓ выбор · ←→ значение · Enter — свой #цвет\nS — сохранить · Esc/T — закрыть"
+        match rows[focus] {
+            Row::Key(_) => {
+                "Enter — назначить · Del — по умолчанию\nS — сохранить · Esc/T — закрыть"
+            }
+            Row::Icon(_) => {
+                "←→ значок · Enter — свой · Del — авто\nS — сохранить · Esc/T — закрыть"
+            }
+            _ => "↑↓ выбор · ←→ значение · Enter — свой #цвет\nS — сохранить · Esc/T — закрыть",
+        }
     };
     frame.render_widget(
         Paragraph::new(hint).style(Style::new().fg(skin.dim)),
@@ -772,10 +1042,53 @@ mod tests {
     }
 
     #[test]
+    fn icons_layout_and_keys_are_editable() {
+        let (mut app, _, _) = App::for_test(AppConfig::default());
+        theme::apply("Терминал");
+        open(&mut app);
+        change(&mut app, Row::Icon(Icon::Cursor), 1);
+        assert_eq!(theme::row_prefix(false, true), "> ");
+        change(&mut app, Row::Icon(Icon::Cursor), 1);
+        assert_eq!(theme::row_prefix(false, true), "› ");
+
+        change(&mut app, Row::Layout(LayoutOption::PlayerWidth), 1);
+        assert_eq!(theme::layout().player_width, 45);
+        change(&mut app, Row::Layout(LayoutOption::Frame), 1);
+        assert_eq!(theme::layout().frame, WindowFrame::Plain);
+
+        // Своя клавиша: Enter на строке действия, затем сама клавиша.
+        let index = rows()
+            .iter()
+            .position(|r| *r == Row::Key(Action::PlayPause))
+            .unwrap();
+        app.customize.as_mut().unwrap().focus = index;
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.customize.as_ref().unwrap().capture);
+        handle_key(&mut app, key(KeyCode::Char('k')));
+        assert_eq!(
+            app.config.keys.get("play_pause").map(String::as_str),
+            Some("k")
+        );
+        assert_eq!(keybinds::remap(KeyCode::Char('k')), KeyCode::Char(' '));
+        handle_key(&mut app, key(KeyCode::Delete));
+        assert!(app.config.keys.is_empty());
+        keybinds::apply(&app.config.keys);
+    }
+
+    #[test]
+    fn every_icon_choice_is_valid() {
+        for icon in Icon::ALL {
+            for choice in icon_choices(icon).iter().filter(|c| !c.is_empty()) {
+                assert!(theme::valid_icon(icon, choice), "{icon:?}: {choice}");
+            }
+        }
+    }
+
+    #[test]
     fn the_panel_renders_every_row_kind() {
         let (mut app, _, _) = App::for_test(AppConfig::default());
         open(&mut app);
-        let backend = ratatui::backend::TestBackend::new(120, 60);
+        let backend = ratatui::backend::TestBackend::new(120, rows().len() as u16 + 4);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| {
@@ -796,6 +1109,9 @@ mod tests {
             "Фон окна",
             "Ползунок",
             "Визуализатор",
+            "Курсор в списке",
+            "Рамка окна",
+            "Пауза / играть",
             "Сохранить",
         ] {
             assert!(text.contains(needle), "нет «{needle}»");

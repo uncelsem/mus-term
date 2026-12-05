@@ -252,13 +252,7 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
 
             if let Some(t) = row.track.and_then(|id| app.local_track(id)) {
                 let is_playing = playing_id == Some(t.id);
-                let prefix = if is_playing {
-                    "▶ "
-                } else if is_selected {
-                    "> "
-                } else {
-                    "  "
-                };
+                let prefix = theme::row_prefix(is_playing, is_selected);
                 let dur = t
                     .duration_ms
                     .map(format_time_ms)
@@ -322,7 +316,7 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 if is_selected {
                     style = style.bg(theme::selection()).add_modifier(Modifier::BOLD);
                 }
-                let prefix = if is_selected { "> " } else { "  " };
+                let prefix = theme::row_prefix(false, is_selected);
                 let label = truncate_width(&format!("{prefix}{marker}{}", row.label), total_w);
                 ListItem::new(Line::from(Span::styled(label, style)))
             }
@@ -380,11 +374,9 @@ fn draw_radio_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 .iter()
                 .any(|f| f.uuid == st.uuid);
             let prefix = if is_fav {
-                "★ "
-            } else if is_sel {
-                "> "
+                "★ ".to_owned()
             } else {
-                "  "
+                theme::row_prefix(false, is_sel)
             };
             let right = if st.bitrate > 0 {
                 format!("  {} {}k  {}", st.codec, st.bitrate, st.country)
@@ -429,22 +421,23 @@ fn draw_radio_list(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_stateful_widget(List::new(items), area, &mut state);
 }
 
-/// Сердечко: ♥ / … / ♡, а в простом наборе значков * / . / o.
-pub fn heart_glyph(heart: Heart, icons: crate::core::types::IconSet) -> (&'static str, Style) {
+/// Сердечко: ♥ / … / ♡, а в простом наборе значков * / . / o; скин может заменить.
+pub fn heart_glyph(heart: Heart, icons: crate::core::types::IconSet) -> (String, Style) {
+    use crate::ui::theme::{Icon, icon_or};
     let ascii = icons == crate::core::types::IconSet::Ascii;
     match heart {
         Heart::Saved => (
-            if ascii { "*" } else { "♥" },
+            icon_or(Icon::HeartOn, if ascii { "*" } else { "♥" }),
             Style::default()
                 .fg(theme::heart())
                 .add_modifier(Modifier::BOLD),
         ),
         Heart::Saving => (
-            if ascii { "." } else { "…" },
+            (if ascii { "." } else { "…" }).to_owned(),
             Style::default().fg(theme::warning()),
         ),
         Heart::Empty => (
-            if ascii { "o" } else { "♡" },
+            icon_or(Icon::HeartOff, if ascii { "o" } else { "♡" }),
             Style::default().fg(theme::dim()),
         ),
     }

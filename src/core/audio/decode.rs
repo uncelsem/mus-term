@@ -56,7 +56,14 @@ pub struct TrackDecoder {
     base_ms: u64,
     first_block: bool,
     eof_reached: bool,
+    /// Живой поток: адрес и канал названий песен для переподключения.
+    live: Option<(String, Option<Sender<String>>)>,
+    /// Переподключения подряд без единого удачно декодированного пакета.
+    reconnects: u32,
 }
+
+/// Сколько раз подряд переподключаться к радио, прежде чем сдаться.
+const MAX_RECONNECTS: u32 = 6;
 
 /// Symphonia берёт длительность из `moov`, а у фрагментированного MP4 там лишь первый
 /// фрагмент: такой трек показывался бы как 2–10 секунд, хотя играет целиком.
@@ -124,7 +131,7 @@ impl TrackDecoder {
                 (Box::new(src), sk, false, ext.to_ascii_uppercase())
             }
             TrackSource::LiveStream { url, .. } => {
-                let src = LiveIcySource::open(url.clone(), icy_title_tx)?;
+                let src = LiveIcySource::open(url.clone(), icy_title_tx.clone())?;
                 let label = if let Some(ref mime) = src.mime_hint {
                     hint.mime_type(mime);
                     if mime.contains("aac") {
@@ -256,7 +263,78 @@ impl TrackDecoder {
             base_ms: 0,
             first_block: true,
             eof_reached: false,
+            live: match &playable.source {
+                TrackSource::LiveStream { url, .. } => Some((url.clone(), icy_title_tx)),
+                _ => None,
+            },
+            reconnects: 0,
         })
+    }
+
+    /// Радио оборвалось или прислало испорченные данные: подключаемся заново и
+    /// продолжаем с того же места в выводе, без остановки.
+    fn reconnect_live(&mut self) -> Result<(), String> {
+        let Some((url, title_tx)) = self.live.clone() else {
+            return Err("не живой поток".into());
+        };
+        if self.reconnects >= MAX_RECONNECTS {
+            return Err("радио не отвечает".into());
+        }
+        if self.reconnects > 0 {
+            // Не долбим сервер: пауза растёт с каждой попыткой.
+            std::thread::sleep(std::time::Duration::from_millis(
+                300 * u64::from(self.reconnects),
+            ));
+        }
+        self.reconnects += 1;
+        let src = LiveIcySource::open(url, title_tx)?;
+        let mut hint = Hint::new();
+        if let Some(mime) = &src.mime_hint {
+            hint.mime_type(mime);
+        }
+        let mss = MediaSourceStream::new(Box::new(src), Default::default());
+        let format = symphonia::default::get_probe()
+            .probe(
+                &hint,
+                mss,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .map_err(|e| format!("Формат не поддерживается: {e}"))?;
+        let track = format
+            .default_track(TrackType::Audio)
+            .or_else(|| {
+                format
+                    .tracks()
+                    .iter()
+                    .find(|t| t.codec_params.as_ref().and_then(|p| p.audio()).is_some())
+            })
+            .ok_or_else(|| "Аудиодорожка не найдена".to_string())?;
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or_else(|| "Нет аудио-параметров кодека".to_string())?
+            .clone();
+        if params.sample_rate.unwrap_or(44_100) != self.src_rate {
+            return Err("радио сменило частоту потока".into());
+        }
+        let sym_track_id = track.id;
+        let decoder = build_codec_registry()
+            .make_audio_decoder(&params, &AudioDecoderOptions::default())
+            .map_err(|e| format!("Не удалось создать декодер: {e}"))?;
+        self.format = format;
+        self.decoder = decoder;
+        self.sym_track_id = sym_track_id;
+        Ok(())
+    }
+
+    /// Конец или ошибка потока: у радио — переподключение, иначе `fallback`.
+    fn stream_break(&mut self, fallback: Result<bool, String>) -> Option<Result<bool, String>> {
+        if self.live.is_some() && self.reconnect_live().is_ok() {
+            return None;
+        }
+        Some(fallback)
     }
 
     pub fn capabilities(&self) -> SourceCapabilities {
@@ -360,15 +438,25 @@ impl TrackDecoder {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
-                Ok(None) => return Ok(false),
+                Ok(None) => match self.stream_break(Ok(false)) {
+                    Some(result) => return result,
+                    None => continue,
+                },
                 Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    return Ok(false);
+                    match self.stream_break(Ok(false)) {
+                        Some(result) => return result,
+                        None => continue,
+                    }
                 }
                 Err(SymError::ResetRequired) => {
                     self.decoder.reset();
                     continue;
                 }
-                Err(e) => return Err(format!("Ошибка чтения пакета: {e}")),
+                Err(e) => match self.stream_break(Err(format!("Ошибка чтения пакета: {e}")))
+                {
+                    Some(result) => return result,
+                    None => continue,
+                },
             };
 
             if packet.track_id != self.sym_track_id {
@@ -378,8 +466,15 @@ impl TrackDecoder {
             let decoded = match self.decoder.decode(&packet) {
                 Ok(d) => d,
                 Err(SymError::DecodeError(_)) => continue,
+                Err(SymError::ResetRequired) => {
+                    self.decoder.reset();
+                    continue;
+                }
+                // Испорченный кусок радио пропускаем, как и ошибку декодирования.
+                Err(_) if self.live.is_some() => continue,
                 Err(e) => return Err(format!("Ошибка декодирования: {e}")),
             };
+            self.reconnects = 0;
 
             let spec = decoded.spec();
             let in_ch = spec.channels().count();

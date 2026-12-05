@@ -19,5 +19,22 @@
     "bar_empty": "─",
     "knob": "●",
     "rule": "─"
+  },
+  "icons": {
+    "play": "▷",
+    "pause": "‖",
+    "heart_on": "★",
+    "heart_off": "☆",
+    "cursor": "›",
+    "playing": "♪"
+  },
+  "layout": {
+    "frame": "rounded",
+    "player_width": 40,
+    "player_side": "left",
+    "margin": 1,
+    "tabs": true,
+    "footer": true,
+    "divider": "│"
   }
 }

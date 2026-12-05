@@ -3,46 +3,65 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 pub struct ControlIcons {
-    repeat: [&'static str; 3],
+    repeat: [String; 3],
     volume: [&'static str; 3],
-    shuffle: [&'static str; 2],
-    pub previous: &'static str,
-    pub play: &'static str,
-    pub next: &'static str,
+    shuffle: [String; 2],
+    pub previous: String,
+    pub play: String,
+    pub pause: String,
+    pub next: String,
 }
 
 impl ControlIcons {
+    /// Значки набора `set` с заменами из текущего скина.
     pub fn for_set(set: IconSet) -> Self {
-        match set {
-            IconSet::Unicode => Self {
-                repeat: ["↻", "↻", "①"],
-                volume: ["◀×", "◀)", "◀))"],
-                shuffle: ["⇉", "⤨"],
-                previous: "|◀",
-                play: "▶",
-                next: "▶|",
-            },
-            IconSet::Ascii => Self {
-                repeat: ["-", "R", "1"],
-                volume: ["<x", "<)", "<))"],
-                shuffle: ["--", "X"],
-                previous: "|<",
-                play: ">",
-                next: ">|",
-            },
+        use crate::ui::theme::{Icon, icon_or};
+        let (repeat, volume, shuffle, previous, play, next) = match set {
+            IconSet::Unicode => (
+                ["↻", "↻", "①"],
+                ["◀×", "◀)", "◀))"],
+                ["⇉", "⤨"],
+                "|◀",
+                "▶",
+                "▶|",
+            ),
+            IconSet::Ascii => (
+                ["-", "R", "1"],
+                ["<x", "<)", "<))"],
+                ["--", "X"],
+                "|<",
+                ">",
+                ">|",
+            ),
+        };
+        Self {
+            repeat: [
+                icon_or(Icon::RepeatOff, repeat[0]),
+                icon_or(Icon::RepeatAll, repeat[1]),
+                icon_or(Icon::RepeatOne, repeat[2]),
+            ],
+            volume,
+            shuffle: [
+                icon_or(Icon::ShuffleOff, shuffle[0]),
+                icon_or(Icon::ShuffleOn, shuffle[1]),
+            ],
+            previous: icon_or(Icon::Previous, previous),
+            play: icon_or(Icon::Play, play),
+            pause: icon_or(Icon::Pause, "||"),
+            next: icon_or(Icon::Next, next),
         }
     }
 
-    pub fn repeat(&self, repeat: RepeatMode) -> &'static str {
+    pub fn repeat(&self, repeat: RepeatMode) -> &str {
         match repeat {
-            RepeatMode::Off => self.repeat[0],
-            RepeatMode::All => self.repeat[1],
-            RepeatMode::One => self.repeat[2],
+            RepeatMode::Off => &self.repeat[0],
+            RepeatMode::All => &self.repeat[1],
+            RepeatMode::One => &self.repeat[2],
         }
     }
 
-    pub fn shuffle(&self, shuffle: bool) -> &'static str {
-        self.shuffle[usize::from(shuffle)]
+    pub fn shuffle(&self, shuffle: bool) -> &str {
+        &self.shuffle[usize::from(shuffle)]
     }
 
     pub fn volume(&self, percent: u32) -> String {
@@ -104,7 +123,7 @@ mod tests {
             ["<x 0%", "<) 25%", "<)) 100%"]
         );
         assert!(
-            [ascii.previous, ascii.play, ascii.next]
+            [&ascii.previous, &ascii.play, &ascii.next]
                 .iter()
                 .all(|icon| icon.is_ascii())
         );

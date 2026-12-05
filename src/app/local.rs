@@ -673,6 +673,34 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_follows_playback_only_while_it_sits_on_the_playing_track() {
+        let fixture = TestLibrary::new();
+        let tracks = ["A.mp3", "B.mp3", "C.mp3", "D.mp3"].map(|name| fixture.track(name));
+        let mut config = AppConfig::default();
+        config.sort_field = crate::core::types::SortField::Title;
+        config.shuffle = false;
+        let (mut app, _, _) = App::for_test(config);
+        app.roots = vec![fixture.0.clone()];
+        app.tracks_by_id
+            .extend(tracks.iter().map(|track| (track.id, track.clone())));
+        app.reindex_library();
+        let ids = app.visible_ids.clone();
+        app.selected_idx = 0;
+        app.select_track_in_list(ids[0]);
+        // Курсор стоял на игравшем треке — переходит на следующий.
+        app.select_track_in_list(ids[1]);
+        assert_eq!(app.selected_idx, 1);
+        // Листаем стрелками: смена трека курсор не трогает.
+        app.move_selection(2);
+        app.select_track_in_list(ids[2]);
+        assert_eq!(app.selected_idx, 3);
+        // Вернулись на играющий — снова идём за музыкой.
+        app.move_selection(-1);
+        app.select_track_in_list(ids[3]);
+        assert_eq!(app.selected_idx, 3);
+    }
+
+    #[test]
     fn partial_search_uses_track_tags_in_all_local_views_with_old_cache() {
         let fixture = TestLibrary::new();
         let mut track = fixture.track("Мой-микс/live_take.mp3");

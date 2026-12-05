@@ -169,7 +169,8 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    let Some(code) = code else {
+    // Свои клавиши из меню кастомизации подменяются клавишами по умолчанию.
+    let Some(code) = code.map(crate::ui::keybinds::remap) else {
         return;
     };
     if app.show_help {

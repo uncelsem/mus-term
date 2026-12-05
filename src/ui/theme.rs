@@ -50,7 +50,183 @@ pub struct Skin {
     pub knob: String,
     /// Горизонтальный разделитель.
     pub rule: String,
+    /// Свои значки; пустая строка — значок по умолчанию (зависит от набора значков).
+    pub icons: [String; Icon::COUNT],
+    /// Раскладка окна.
+    pub layout: SkinLayout,
 }
+
+/// Значки, которые скин может заменить.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Play,
+    Pause,
+    Previous,
+    Next,
+    ShuffleOff,
+    ShuffleOn,
+    RepeatOff,
+    RepeatAll,
+    RepeatOne,
+    HeartOn,
+    HeartOff,
+    Cursor,
+    Playing,
+}
+
+impl Icon {
+    pub const COUNT: usize = 13;
+    pub const ALL: [Icon; Icon::COUNT] = [
+        Icon::Play,
+        Icon::Pause,
+        Icon::Previous,
+        Icon::Next,
+        Icon::ShuffleOff,
+        Icon::ShuffleOn,
+        Icon::RepeatOff,
+        Icon::RepeatAll,
+        Icon::RepeatOne,
+        Icon::HeartOn,
+        Icon::HeartOff,
+        Icon::Cursor,
+        Icon::Playing,
+    ];
+
+    /// Имя в файле скина.
+    pub fn key(self) -> &'static str {
+        match self {
+            Icon::Play => "play",
+            Icon::Pause => "pause",
+            Icon::Previous => "previous",
+            Icon::Next => "next",
+            Icon::ShuffleOff => "shuffle_off",
+            Icon::ShuffleOn => "shuffle_on",
+            Icon::RepeatOff => "repeat_off",
+            Icon::RepeatAll => "repeat_all",
+            Icon::RepeatOne => "repeat_one",
+            Icon::HeartOn => "heart_on",
+            Icon::HeartOff => "heart_off",
+            Icon::Cursor => "cursor",
+            Icon::Playing => "playing",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Icon::Play => "Играть",
+            Icon::Pause => "Пауза",
+            Icon::Previous => "Предыдущий",
+            Icon::Next => "Следующий",
+            Icon::ShuffleOff => "Перемешивание: выкл",
+            Icon::ShuffleOn => "Перемешивание: вкл",
+            Icon::RepeatOff => "Повтор: выкл",
+            Icon::RepeatAll => "Повтор: все",
+            Icon::RepeatOne => "Повтор: один",
+            Icon::HeartOn => "Сердечко: сохранено",
+            Icon::HeartOff => "Сердечко: пусто",
+            Icon::Cursor => "Курсор в списке",
+            Icon::Playing => "Играющий трек",
+        }
+    }
+
+    /// Сколько ячеек может занимать значок: стоящие перед строкой — одну.
+    pub fn max_cells(self) -> usize {
+        match self {
+            Icon::HeartOn | Icon::HeartOff | Icon::Cursor | Icon::Playing => 1,
+            _ => 3,
+        }
+    }
+
+    fn index(self) -> usize {
+        Icon::ALL.iter().position(|i| *i == self).unwrap_or(0)
+    }
+}
+
+/// Рамка вокруг всего окна.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowFrame {
+    None,
+    Plain,
+    Rounded,
+    Double,
+    Thick,
+}
+
+impl WindowFrame {
+    pub const ALL: [WindowFrame; 5] = [
+        WindowFrame::None,
+        WindowFrame::Plain,
+        WindowFrame::Rounded,
+        WindowFrame::Double,
+        WindowFrame::Thick,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            WindowFrame::None => "none",
+            WindowFrame::Plain => "plain",
+            WindowFrame::Rounded => "rounded",
+            WindowFrame::Double => "double",
+            WindowFrame::Thick => "thick",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowFrame::None => "нет",
+            WindowFrame::Plain => "тонкая",
+            WindowFrame::Rounded => "скруглённая",
+            WindowFrame::Double => "двойная",
+            WindowFrame::Thick => "толстая",
+        }
+    }
+
+    pub fn border_type(self) -> Option<ratatui::widgets::BorderType> {
+        use ratatui::widgets::BorderType;
+        match self {
+            WindowFrame::None => None,
+            WindowFrame::Plain => Some(BorderType::Plain),
+            WindowFrame::Rounded => Some(BorderType::Rounded),
+            WindowFrame::Double => Some(BorderType::Double),
+            WindowFrame::Thick => Some(BorderType::Thick),
+        }
+    }
+}
+
+/// Раскладка окна: что показывать и где.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkinLayout {
+    pub frame: WindowFrame,
+    /// Ширина колонки плеера в процентах.
+    pub player_width: u16,
+    /// Плеер справа, список слева.
+    pub player_right: bool,
+    /// Поля слева и справа в ячейках.
+    pub margin: u16,
+    /// Строка вкладок сверху.
+    pub show_tabs: bool,
+    /// Строка подсказок снизу.
+    pub show_footer: bool,
+    /// Символ вертикального разделителя; пробел — без разделителя.
+    pub divider: String,
+}
+
+impl Default for SkinLayout {
+    fn default() -> Self {
+        Self {
+            frame: WindowFrame::None,
+            player_width: 40,
+            player_right: false,
+            margin: 2,
+            show_tabs: true,
+            show_footer: true,
+            divider: "│".into(),
+        }
+    }
+}
+
+pub const PLAYER_WIDTH_RANGE: (u16, u16) = (25, 70);
+pub const MARGIN_MAX: u16 = 6;
 
 impl Skin {
     /// Цвета палитры терминала: тема терминала сама решает, как они выглядят.
@@ -74,6 +250,8 @@ impl Skin {
             bar_empty: "─".into(),
             knob: "●".into(),
             rule: "─".into(),
+            icons: Default::default(),
+            layout: SkinLayout::default(),
         }
     }
 
@@ -112,6 +290,8 @@ impl Skin {
             bar_empty: glyphs[1].into(),
             knob: glyphs[2].into(),
             rule: glyphs[3].into(),
+            icons: Default::default(),
+            layout: SkinLayout::default(),
         }
     }
 }
@@ -172,6 +352,8 @@ pub fn builtin() -> Vec<Skin> {
             bar_empty: "-".into(),
             knob: "O".into(),
             rule: "-".into(),
+            icons: Default::default(),
+            layout: SkinLayout::default(),
         },
     ]
 }
@@ -194,6 +376,20 @@ struct SkinFile {
     name: Option<String>,
     colors: SkinColors,
     glyphs: SkinGlyphs,
+    icons: std::collections::BTreeMap<String, String>,
+    layout: LayoutFile,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct LayoutFile {
+    frame: Option<String>,
+    player_width: Option<u16>,
+    player_side: Option<String>,
+    margin: Option<u16>,
+    tabs: Option<bool>,
+    footer: Option<bool>,
+    divider: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -276,7 +472,41 @@ pub fn parse_skin(json: &str, fallback_name: &str) -> Option<Skin> {
     skin.bar_empty = one_glyph(g.bar_empty, &skin.bar_empty);
     skin.knob = one_glyph(g.knob, &skin.knob);
     skin.rule = one_glyph(g.rule, &skin.rule);
+    for icon in Icon::ALL {
+        if let Some(raw) = file.icons.get(icon.key())
+            && valid_icon(icon, raw)
+        {
+            skin.icons[icon.index()] = raw.clone();
+        }
+    }
+    let l = file.layout;
+    let layout = &mut skin.layout;
+    if let Some(frame) = l
+        .frame
+        .and_then(|f| WindowFrame::ALL.into_iter().find(|w| w.key() == f.trim()))
+    {
+        layout.frame = frame;
+    }
+    if let Some(width) = l.player_width {
+        layout.player_width = width.clamp(PLAYER_WIDTH_RANGE.0, PLAYER_WIDTH_RANGE.1);
+    }
+    if let Some(side) = l.player_side {
+        layout.player_right = side.trim().eq_ignore_ascii_case("right");
+    }
+    if let Some(margin) = l.margin {
+        layout.margin = margin.min(MARGIN_MAX);
+    }
+    layout.show_tabs = l.tabs.unwrap_or(layout.show_tabs);
+    layout.show_footer = l.footer.unwrap_or(layout.show_footer);
+    layout.divider = one_glyph(l.divider, &layout.divider);
     Some(skin)
+}
+
+/// Значок: непустой, без управляющих символов и не шире своего места.
+pub fn valid_icon(icon: Icon, raw: &str) -> bool {
+    use unicode_width::UnicodeWidthStr;
+    let width = raw.width();
+    !raw.is_empty() && !raw.chars().any(char::is_control) && width >= 1 && width <= icon.max_cells()
 }
 
 /// Цвет для файла скина: `#rrggbb`, номер 0–255 или имя цвета терминала.
@@ -312,10 +542,27 @@ pub fn to_json(skin: &Skin) -> String {
         "knob": skin.knob,
         "rule": skin.rule,
     });
+    let icons: serde_json::Map<String, serde_json::Value> = Icon::ALL
+        .into_iter()
+        .filter(|icon| !skin.icons[icon.index()].is_empty())
+        .map(|icon| (icon.key().into(), skin.icons[icon.index()].clone().into()))
+        .collect();
+    let l = &skin.layout;
+    let layout = serde_json::json!({
+        "frame": l.frame.key(),
+        "player_width": l.player_width,
+        "player_side": if l.player_right { "right" } else { "left" },
+        "margin": l.margin,
+        "tabs": l.show_tabs,
+        "footer": l.show_footer,
+        "divider": l.divider,
+    });
     serde_json::to_string_pretty(&serde_json::json!({
         "name": skin.name,
         "colors": colors,
         "glyphs": glyphs,
+        "icons": icons,
+        "layout": layout,
     }))
     .unwrap_or_default()
 }
@@ -461,6 +708,37 @@ pub fn knob() -> String {
 pub fn rule(count: usize) -> String {
     with(|s| s.rule.repeat(count))
 }
+/// Свой значок скина, если он задан.
+pub fn icon(icon: Icon) -> Option<String> {
+    with(|s| Some(s.icons[icon.index()].clone()).filter(|i| !i.is_empty()))
+}
+/// Значок или `fallback`.
+pub fn icon_or(icon_kind: Icon, fallback: &str) -> String {
+    icon(icon_kind).unwrap_or_else(|| fallback.to_owned())
+}
+thread_local! {
+    static ASCII: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Простые значки (старая консоль Windows не рисует ▶ и подобные символы).
+pub fn set_ascii(ascii: bool) {
+    ASCII.with(|flag| flag.set(ascii));
+}
+
+/// Метка перед строкой списка: играющий трек, курсор или пусто (две ячейки).
+pub fn row_prefix(playing: bool, selected: bool) -> String {
+    let ascii = ASCII.with(std::cell::Cell::get);
+    if playing {
+        format!("{} ", icon_or(Icon::Playing, if ascii { "*" } else { "▶" }))
+    } else if selected {
+        format!("{} ", icon_or(Icon::Cursor, ">"))
+    } else {
+        "  ".into()
+    }
+}
+pub fn layout() -> SkinLayout {
+    with(|s| s.layout.clone())
+}
 
 #[cfg(test)]
 mod tests {
@@ -486,6 +764,38 @@ mod tests {
         assert_eq!(skin.knob, "◆");
         assert_eq!(skin.bar_fill, "━", "строка длиннее символа отброшена");
         assert_eq!(skin.text, Color::Reset);
+    }
+
+    #[test]
+    fn icons_and_layout_round_trip_and_bad_values_are_dropped() {
+        let mut skin = Skin::terminal();
+        skin.name = "x".into();
+        skin.icons[Icon::Play.index()] = "▷".into();
+        skin.icons[Icon::Cursor.index()] = "»".into();
+        skin.layout = SkinLayout {
+            frame: WindowFrame::Double,
+            player_width: 55,
+            player_right: true,
+            margin: 0,
+            show_tabs: false,
+            show_footer: false,
+            divider: "┃".into(),
+        };
+        assert_eq!(parse_skin(&to_json(&skin), "x").unwrap(), skin);
+
+        let bad = parse_skin(
+            r#"{"icons": {"cursor": "->", "play": "", "next": "abcd", "pause": "⏸"},
+                "layout": {"player_width": 99, "margin": 40, "frame": "wavy"}}"#,
+            "y",
+        )
+        .unwrap();
+        assert_eq!(bad.icons[Icon::Cursor.index()], "", "курсор — одна ячейка");
+        assert_eq!(bad.icons[Icon::Play.index()], "");
+        assert_eq!(bad.icons[Icon::Next.index()], "", "не шире трёх ячеек");
+        assert_eq!(bad.icons[Icon::Pause.index()], "⏸");
+        assert_eq!(bad.layout.player_width, PLAYER_WIDTH_RANGE.1);
+        assert_eq!(bad.layout.margin, MARGIN_MAX);
+        assert_eq!(bad.layout.frame, WindowFrame::None);
     }
 
     #[test]

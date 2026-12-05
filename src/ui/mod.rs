@@ -6,6 +6,7 @@ pub mod customize;
 pub mod hitboxes;
 pub mod icons;
 pub mod input;
+pub mod keybinds;
 pub mod keymap;
 pub mod list_pane;
 pub mod player_pane;
@@ -28,10 +29,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let area = frame.area();
-    app.hitboxes.begin_frame(area, app.has_modal());
+    let full = frame.area();
+    let layout = theme::layout();
+    theme::set_ascii(app.icon_set() == crate::core::types::IconSet::Ascii);
+    app.hitboxes.begin_frame(full, app.has_modal());
     let context = terminal_graphics::FrameContext {
-        area,
+        area: full,
         tab: app.active_tab,
         view: app.view_mode,
         ytm: app.showing_ytm(),
@@ -43,11 +46,31 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if let Some(background) = theme::background() {
         frame.render_widget(
             ratatui::widgets::Block::new().style(Style::new().bg(background).fg(theme::text())),
-            area,
+            full,
         );
     }
-    let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    if app.view_mode == PlayerView::Split || app.showing_ytm() {
+    // Рамка вокруг всего окна (скин → «Раскладка»).
+    let area = match layout.frame.border_type() {
+        Some(border) if full.width > 30 && full.height > 12 => {
+            let block = ratatui::widgets::Block::bordered()
+                .border_type(border)
+                .border_style(Style::new().fg(theme::line()))
+                .title(Span::styled(
+                    " mus-term ",
+                    Style::new()
+                        .fg(theme::accent())
+                        .add_modifier(Modifier::BOLD),
+                ));
+            let inner = block.inner(full);
+            frame.render_widget(block, full);
+            inner
+        }
+        _ => full,
+    };
+    let header_height = u16::from(layout.show_tabs);
+    let [header, body] =
+        Layout::vertical([Constraint::Length(header_height), Constraint::Min(0)]).areas(area);
+    if layout.show_tabs && (app.view_mode == PlayerView::Split || app.showing_ytm()) {
         draw_source_header(frame, app, header);
     }
     if app.view_mode != PlayerView::Split || app.active_tab != SourceTab::YouTube {
@@ -62,12 +85,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         ytm_view::draw(frame, app, content);
         compact_player::draw(frame, app, player);
     } else {
+        let footer_height = u16::from(layout.show_footer);
         let root_chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Min(10),   // Main content
-                Constraint::Length(1), // Thin divider
-                Constraint::Length(1), // Status / key hints
+                Constraint::Min(10),               // Main content
+                Constraint::Length(footer_height), // Thin divider
+                Constraint::Length(footer_height), // Status / key hints
             ])
             .split(body);
 
@@ -78,38 +102,68 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         if app.view_mode != PlayerView::Split {
             zen_view::draw(frame, app, main_area);
         } else {
-            // Clean CLI split: left player (~42%), 3-col divider with subtle vertical line, right list (~58%)
+            // Плеер и список; ширина, сторона, поля и разделитель — из скина.
+            let player = Constraint::Percentage(layout.player_width);
+            let list = Constraint::Min(20);
+            let (first, second) = if layout.player_right {
+                (list, player)
+            } else {
+                (player, list)
+            };
             let cols = Layout::default()
                 .direction(Direction::Horizontal)
                 .constraints([
-                    Constraint::Length(2),      // Left margin
-                    Constraint::Percentage(40), // Player column
-                    Constraint::Length(3),      // Subtle vertical separator
-                    Constraint::Min(20),        // Library column
-                    Constraint::Length(2),      // Right margin
+                    Constraint::Length(layout.margin),
+                    first,
+                    Constraint::Length(3), // Вертикальный разделитель
+                    second,
+                    Constraint::Length(layout.margin),
                 ])
                 .split(main_area);
+            let (player_area, list_area) = if layout.player_right {
+                (cols[3], cols[1])
+            } else {
+                (cols[1], cols[3])
+            };
 
-            player_pane::draw(frame, app, cols[1]);
+            player_pane::draw(frame, app, player_area);
 
+            let divider = format!(" {} ", layout.divider);
             let vlines: Vec<Line> = (0..cols[2].height)
-                .map(|_| Line::from(Span::styled(" │ ", Style::default().fg(theme::line()))))
+                .map(|_| {
+                    Line::from(Span::styled(
+                        divider.clone(),
+                        Style::default().fg(theme::line()),
+                    ))
+                })
                 .collect();
             frame.render_widget(Paragraph::new(vlines), cols[2]);
 
-            list_pane::draw(frame, app, cols[3]);
+            list_pane::draw(frame, app, list_area);
         }
 
-        // Subtle horizontal separator above footer
-        let hline = theme::rule(sep_area.width as usize);
-        frame.render_widget(
-            Paragraph::new(hline).style(Style::default().fg(theme::line())),
-            sep_area,
-        );
-
-        draw_footer(frame, app, footer_area);
+        if layout.show_footer {
+            // Subtle horizontal separator above footer
+            let hline = theme::rule(sep_area.width as usize);
+            frame.render_widget(
+                Paragraph::new(hline).style(Style::default().fg(theme::line())),
+                sep_area,
+            );
+            draw_footer(frame, app, footer_area);
+        } else if status_text(app).is_some() && main_area.height > 0 {
+            // Без строки подсказок сообщения всё равно видны — поверх нижней строки.
+            let last = Rect {
+                y: main_area.bottom() - 1,
+                height: 1,
+                ..main_area
+            };
+            let background = theme::background().unwrap_or(ratatui::style::Color::Reset);
+            frame.render_widget(Paragraph::new("").style(Style::new().bg(background)), last);
+            draw_footer(frame, app, last);
+        }
     }
 
+    let area = full;
     if app.ytm.account.dialog.is_some() {
         ytm_account::draw(frame, app, area);
     } else if app.show_folder_picker {
@@ -172,11 +226,14 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
-    let status = app
-        .config_save_error
+fn status_text(app: &App) -> Option<&str> {
+    app.config_save_error
         .as_deref()
-        .or_else(|| app.status_msg.as_ref().map(|(message, _)| message.as_str()));
+        .or_else(|| app.status_msg.as_ref().map(|(message, _)| message.as_str()))
+}
+
+fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
+    let status = status_text(app);
     let text = if let Some(msg) = status {
         Line::from(vec![
             Span::styled(
@@ -209,26 +266,29 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
                     "ALSA".to_string()
                 }
             });
+        use keybinds::{Action, label};
         let key = Style::default().fg(theme::text());
         let dim = Style::default().fg(theme::dim());
+        // Подписи показывают клавиши с учётом переназначения в меню `T`.
+        let pair = |a: Action, b: Action| format!("{}/{}", label(a), label(b));
         Line::from(vec![
-            Span::styled("  space", key),
+            Span::styled(format!("  {}", label(Action::PlayPause)), key),
             Span::styled(" пауза  ", dim),
-            Span::styled("←/→", key),
+            Span::styled(pair(Action::SeekBack, Action::SeekForward), key),
             Span::styled(" ±10с  ", dim),
-            Span::styled("n/p", key),
+            Span::styled(pair(Action::Next, Action::Previous), key),
             Span::styled(" трек  ", dim),
-            Span::styled("tab", key),
+            Span::styled(label(Action::View), key),
             Span::styled(" вид  ", dim),
-            Span::styled("v/g/e", key),
-            Span::styled(" арт  ", dim),
-            Span::styled("/ .", key),
+            Span::styled(label(Action::Customize), key),
+            Span::styled(" скин  ", dim),
+            Span::styled(label(Action::Search), key),
             Span::styled(" поиск  ", dim),
-            Span::styled("o", key),
-            Span::styled(" цап/настр  ", dim),
-            Span::styled("? ,", key),
+            Span::styled(label(Action::Settings), key),
+            Span::styled(" настр  ", dim),
+            Span::styled(label(Action::Help), key),
             Span::styled(" справка  ", dim),
-            Span::styled("q", key),
+            Span::styled(label(Action::Quit), key),
             Span::styled(" выход   ", dim),
             Span::styled(out_info, dim),
         ])

@@ -41,6 +41,9 @@ pub struct AppConfig {
     /// Имя скина (`T`): встроенного или файла из папки `skins`; пусто — цвета терминала.
     #[serde(default)]
     pub skin: String,
+    /// Свои клавиши: действие → клавиша (`T` → «Клавиши»); только изменённые.
+    #[serde(default)]
+    pub keys: BTreeMap<String, String>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
@@ -86,6 +89,7 @@ impl Default for AppConfig {
             ytm_save_session: false,
             crossfade_secs: 0,
             skin: String::new(),
+            keys: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -228,6 +232,7 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         favorite_stations,
         crossfade_secs,
         skin,
+        keys,
     );
     let current_output = (&current.audio_device, current.output_mode);
     let previous_output = (&previous.audio_device, previous.output_mode);
