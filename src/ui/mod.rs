@@ -308,12 +308,22 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, full: Rect) {
 
 fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
     let dim = Style::new().fg(theme::muted());
-    let tabs = [
-        (SourceTab::Local, "1 локальные", 0),
-        (SourceTab::YouTube, "2 youtube", 14),
-        (SourceTab::Radio, "3 радио", 26),
-        (SourceTab::SoundCloud, "4 soundcloud", 36),
-    ];
+    // В узком окне (плейлист Winamp, маленький терминал) — короткие подписи.
+    let tabs = if area.width >= 48 {
+        [
+            (SourceTab::Local, "1 локальные", 0),
+            (SourceTab::YouTube, "2 youtube", 14),
+            (SourceTab::Radio, "3 радио", 26),
+            (SourceTab::SoundCloud, "4 soundcloud", 36),
+        ]
+    } else {
+        [
+            (SourceTab::Local, "1 лок", 0),
+            (SourceTab::YouTube, "2 yt", 7),
+            (SourceTab::Radio, "3 радио", 13),
+            (SourceTab::SoundCloud, "4 sc", 22),
+        ]
+    };
     for (tab, label, offset) in tabs {
         let rect = Rect::new(
             area.x.saturating_add(offset),
@@ -348,7 +358,9 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         SourceTab::SoundCloud => app.soundcloud.len().to_string(),
     };
     let width = icons::cells(&count);
-    if area.width >= 50_u16.saturating_add(width) {
+    let (_, last, offset) = tabs[3];
+    let used = offset + icons::cells(last) + 2;
+    if area.width >= used.saturating_add(width) {
         let rect = Rect::new(area.right() - width, area.y, width, area.height);
         frame.render_widget(Paragraph::new(count).style(dim), rect);
     }
