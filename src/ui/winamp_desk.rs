@@ -107,6 +107,17 @@ fn draw_backdrop(
         (0, 0, winamp_player::WIDTH, EQ_SHOWN),
         (0, 0),
     );
+    // Кнопки эквалайзера (ON, AUTO, PRESETS) нарисованы прямо на картинке:
+    // закрашиваем их, протягивая цвета соседних пикселей.
+    for rect in [(14, 18, 26, 12), (40, 18, 32, 12), (217, 18, 44, 12)] {
+        erase(&mut picture, rect);
+    }
+    // Ползунки предусилителя и десяти полос (у многих скинов нарисованы на фоне).
+    let mut sliders = vec![(21, 38, 14, 63)];
+    sliders.extend((0..10).map(|band| (78 + band * 18, 38, 14, 63)));
+    for (x, y, w, h) in sliders {
+        erase(&mut picture, (x, y, w, h.min(EQ_SHOWN - y)));
+    }
     let (w, h) = (
         u32::from(rect.width) * u32::from(cell.0.max(1)),
         u32::from(rect.height) * u32::from(cell.1.max(1)),
@@ -134,6 +145,37 @@ fn draw_backdrop(
         });
     if !ready {
         winamp_player::draw_half_blocks(frame, rect, &image);
+    }
+}
+
+/// Заполняет прямоугольник плавным переходом между пикселями вокруг него.
+pub(crate) fn erase(image: &mut RgbaImage, (x, y, w, h): (u32, u32, u32, u32)) {
+    let (iw, ih) = image.dimensions();
+    if x == 0 || y == 0 || x + w >= iw || y + h > ih || w == 0 || h == 0 {
+        return;
+    }
+    // Если прямоугольник доходит до низа картинки, цвета берутся только по бокам.
+    let has_bottom = y + h < ih;
+    let mix = |a: image::Rgba<u8>, b: image::Rgba<u8>, t: f32| {
+        image::Rgba(std::array::from_fn(|i| {
+            (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t).round() as u8
+        }))
+    };
+    let source = image.clone();
+    for py in y..y + h {
+        let (left, right) = (*source.get_pixel(x - 1, py), *source.get_pixel(x + w, py));
+        let ty = (py - y + 1) as f32 / (h + 1) as f32;
+        for px in x..x + w {
+            let tx = (px - x + 1) as f32 / (w + 1) as f32;
+            let across = mix(left, right, tx);
+            let pixel = if has_bottom {
+                let (top, bottom) = (*source.get_pixel(px, y - 1), *source.get_pixel(px, y + h));
+                mix(across, mix(top, bottom, ty), 0.5)
+            } else {
+                across
+            };
+            image.put_pixel(px, py, pixel);
+        }
     }
 }
 
@@ -369,6 +411,18 @@ fn register_playlist_buttons(app: &mut App, rect: Rect, skin: (u32, u32), inner:
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn equalizer_buttons_are_painted_over_from_their_surroundings() {
+        let mut image = RgbaImage::from_pixel(20, 20, Rgba([100, 0, 0, 255]));
+        for y in 5..10 {
+            for x in 5..10 {
+                image.put_pixel(x, y, Rgba([0, 255, 0, 255]));
+            }
+        }
+        erase(&mut image, (5, 5, 5, 5));
+        assert!(image.pixels().all(|p| p.0 == [100, 0, 0, 255]));
+    }
 
     #[test]
     fn playlist_frame_is_built_from_pledit_pieces() {

@@ -441,8 +441,10 @@ pub fn compose(sprites: &Sprites, state: &State) -> RgbaImage {
     let repeat_row = if state.repeat { 30 } else { 0 };
     sprites.draw(&mut out, "shufrep", (28, shuffle_row, 47, 15), (164, 89));
     sprites.draw(&mut out, "shufrep", (0, repeat_row, 28, 15), (210, 89));
-    sprites.draw(&mut out, "shufrep", (0, 61, 23, 12), (219, 58));
-    sprites.draw(&mut out, "shufrep", (23, 61, 23, 12), (242, 58));
+    // Кнопок EQ и PL нет: эквалайзера в плеере нет, плейлист всегда на экране.
+    // Если они нарисованы прямо на фоне скина, закрашиваем их.
+    crate::ui::winamp_desk::erase(&mut out, (219, 58, 23, 12));
+    crate::ui::winamp_desk::erase(&mut out, (242, 58, 23, 12));
     out
 }
 
