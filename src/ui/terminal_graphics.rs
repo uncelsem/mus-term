@@ -118,6 +118,8 @@ pub enum Surface {
     ScCard(usize),
     /// Окно плеера, собранное из скина Winamp.
     Winamp,
+    /// Полосы рамок окон Winamp (плейлист, обложка).
+    WinampPart(u8),
 }
 
 pub enum RasterSource {
@@ -550,7 +552,7 @@ impl GraphicsManager {
         let same_cycle = ready.key.cycle() == cycle;
         let cover = matches!(
             request.surface,
-            Surface::Cover | Surface::Compact | Surface::Winamp
+            Surface::Cover | Surface::Compact | Surface::Winamp | Surface::WinampPart(_)
         );
         let cover_transition = cover && previous.is_some_and(|p| p.rect == request.rect);
         // GDI растягивает кадр на любую область: пока считается кадр нового размера

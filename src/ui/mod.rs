@@ -16,6 +16,7 @@ pub mod terminal_graphics;
 pub mod text_input;
 pub mod theme;
 pub mod wallpaper;
+pub mod winamp_desk;
 pub mod winamp_player;
 pub mod winamp_skin;
 mod ytm_account;
@@ -51,6 +52,29 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             ratatui::widgets::Block::new().style(Style::new().bg(background).fg(theme::text())),
             full,
         );
+    }
+    let winamp = (app.view_mode == PlayerView::Split)
+        .then(winamp_player::active)
+        .flatten();
+    if let Some(sprites) = winamp {
+        // Скин Winamp: весь экран — его окна, внизу строка подсказок.
+        let footer_height = u16::from(layout.show_footer);
+        let [desk, footer_area] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(footer_height)]).areas(full);
+        if app.active_tab != SourceTab::YouTube {
+            app.ytm.thumbnails.visible(&[], &[], false);
+        }
+        if app.active_tab != SourceTab::SoundCloud {
+            app.soundcloud.thumbnails.visible(&[], &[], false);
+        }
+        winamp_desk::draw(frame, app, desk, &sprites);
+        if layout.show_footer {
+            theme::enter_panel(theme::Panel::Footer, frame.buffer_mut(), footer_area);
+            draw_footer(frame, app, footer_area);
+            theme::leave_panel();
+        }
+        draw_overlays(frame, app, full);
+        return;
     }
     // Рамка вокруг всего окна (скин → «Раскладка»).
     let area = match layout.frame.border_type() {
@@ -179,6 +203,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
     }
 
+    draw_overlays(frame, app, full);
+}
+
+/// Картинка-фон и окна поверх всего.
+fn draw_overlays(frame: &mut Frame, app: &mut App, full: Rect) {
     // Картинка-фон скина ложится под всё, у чего нет своего фона; окна поверх — без неё.
     let images = app.graphics.placement_rects();
     wallpaper::paint(frame.buffer_mut(), full, &images);

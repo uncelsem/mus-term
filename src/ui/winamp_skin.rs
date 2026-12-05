@@ -91,7 +91,7 @@ pub(crate) fn unzip(data: &[u8]) -> Vec<(String, Vec<u8>)> {
 }
 
 /// Цвет `#rrggbb` (или `rrggbb`) из файла скина.
-fn hex(raw: &str) -> Option<Color> {
+pub(crate) fn hex(raw: &str) -> Option<Color> {
     let hex = raw.trim().trim_start_matches('#');
     let value = u32::from_str_radix(hex.get(..6)?, 16).ok()?;
     Some(Color::Rgb(
@@ -267,8 +267,16 @@ pub fn import(path: &Path) -> Option<Skin> {
     ));
     skin.heart = c(accent);
     skin.layout.frame = theme::WindowFrame::Rounded;
+    // Окна плейлиста и обложки — в цветах списка Winamp (pledit.txt), как в
+    // настоящем Winamp: фон NormalBG, текст Normal, текущий трек Current.
+    let list_bg = rgb(normal_bg).unwrap_or(background);
+    let list_text = theme::readable_on(rgb(normal).unwrap_or(text), list_bg, 4.5);
+    let list_accent = theme::readable_on(rgb(current).unwrap_or(accent_raw), list_bg, 4.5);
     for which in [theme::Panel::Player, theme::Panel::List] {
-        skin.look.panels[which.index()].background = Some(c(panel));
+        let colors = &mut skin.look.panels[which.index()];
+        colors.background = Some(c(list_bg));
+        colors.text = Some(c(list_text));
+        colors.accent = Some(c(list_accent));
     }
     // Окно плеера собирается из картинок самого скина (см. winamp_player).
     skin.look.winamp = path

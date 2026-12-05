@@ -29,11 +29,13 @@ pub struct Sprites {
     sheets: HashMap<&'static str, RgbaImage>,
     /// 24 цвета визуализатора (`viscolor.txt`).
     vis: Vec<Rgba<u8>>,
+    /// Фон списка из `pledit.txt` (NormalBG).
+    pub(crate) list_bg: Rgba<u8>,
 }
 
-const SHEETS: [&str; 12] = [
+const SHEETS: [&str; 13] = [
     "main", "titlebar", "cbuttons", "numbers", "nums_ex", "text", "posbar", "volume", "balance",
-    "playpaus", "monoster", "shufrep",
+    "playpaus", "monoster", "shufrep", "pledit",
 ];
 
 impl Sprites {
@@ -63,11 +65,37 @@ impl Sprites {
                     .collect()
             })
             .unwrap_or_default();
-        Some(Self { sheets, vis })
+        let list_bg = files
+            .iter()
+            .find(|(n, _)| n == "pledit.txt")
+            .and_then(|(_, text)| {
+                String::from_utf8_lossy(text).lines().find_map(|line| {
+                    let (k, v) = line.split_once('=')?;
+                    if !k.trim().eq_ignore_ascii_case("NormalBG") {
+                        return None;
+                    }
+                    match crate::ui::winamp_skin::hex(v)? {
+                        Color::Rgb(r, g, b) => Some(Rgba([r, g, b, 255])),
+                        _ => None,
+                    }
+                })
+            })
+            .unwrap_or(Rgba([0, 0, 0, 255]));
+        Some(Self {
+            sheets,
+            vis,
+            list_bg,
+        })
     }
 
     /// Кусок `w×h` листа `sheet` из точки `(sx, sy)` — в окно в точку `(dx, dy)`.
-    fn draw(&self, out: &mut RgbaImage, sheet: &str, src: (u32, u32, u32, u32), dst: (u32, u32)) {
+    pub(crate) fn draw(
+        &self,
+        out: &mut RgbaImage,
+        sheet: &str,
+        src: (u32, u32, u32, u32),
+        dst: (u32, u32),
+    ) {
         let Some(sheet) = self.sheets.get(sheet) else {
             return;
         };
@@ -87,8 +115,17 @@ impl Sprites {
         }
     }
 
-    fn has(&self, sheet: &str) -> bool {
+    pub(crate) fn has(&self, sheet: &str) -> bool {
         self.sheets.contains_key(sheet)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests(sheets: &[(&'static str, RgbaImage)], list_bg: Rgba<u8>) -> Self {
+        Self {
+            sheets: sheets.iter().cloned().collect(),
+            vis: Vec::new(),
+            list_bg,
+        }
     }
 
     fn vis_color(&self, index: usize, fallback: Rgba<u8>) -> Rgba<u8> {
@@ -239,7 +276,13 @@ fn glyph(c: char) -> (u32, u32) {
     }
 }
 
-fn draw_text(sprites: &Sprites, out: &mut RgbaImage, text: &str, at: (u32, u32), chars: usize) {
+pub(crate) fn draw_text(
+    sprites: &Sprites,
+    out: &mut RgbaImage,
+    text: &str,
+    at: (u32, u32),
+    chars: usize,
+) {
     for (index, c) in text
         .chars()
         .chain(std::iter::repeat(' '))
@@ -512,7 +555,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect, sprites: &Sprites) -> 
 }
 
 /// Без графики терминала: окно пикселями `▀` (верх и низ ячейки — разные пиксели).
-fn draw_half_blocks(frame: &mut Frame, rect: Rect, image: &RgbaImage) {
+pub(crate) fn draw_half_blocks(frame: &mut Frame, rect: Rect, image: &RgbaImage) {
     let small = image::imageops::resize(
         image,
         u32::from(rect.width),
@@ -582,6 +625,7 @@ mod tests {
         Sprites {
             sheets,
             vis: (0..24).map(|i| Rgba([i * 10, 0, 0, 255])).collect(),
+            list_bg: Rgba([0, 0, 0, 255]),
         }
     }
 

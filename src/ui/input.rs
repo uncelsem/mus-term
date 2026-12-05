@@ -478,6 +478,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             HitAction::LocalTab(view) => app.switch_local_view(view),
             HitAction::LocalBreadcrumb(depth) => app.go_to_local_depth(depth),
             HitAction::PlayFolder => app.play_local_folder(),
+            HitAction::OpenFolderPicker => app.open_folder_picker(),
             HitAction::Search => app.search_focused = true,
             HitAction::YtmWave => app.ytm_play_wave(),
             HitAction::YtmCollections => app.open_ytm_collections(),

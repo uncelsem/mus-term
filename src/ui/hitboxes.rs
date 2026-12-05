@@ -32,6 +32,8 @@ pub enum HitAction {
     LocalTab(LocalView),
     LocalBreadcrumb(usize),
     PlayFolder,
+    /// Выбор папки с музыкой (кнопка ADD плейлиста Winamp).
+    OpenFolderPicker,
     Search,
     YtmWave,
     YtmCollections,
