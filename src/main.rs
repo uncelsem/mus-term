@@ -59,11 +59,59 @@ fn tune_allocator() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn tune_allocator() {}
 
+/// Статическая сборка (для старых и крошечных дистрибутивов) несёт ALSA в себе, но
+/// читает её настройки из системы. Где их нет (Tiny Core без alsa-config), даём
+/// простейшие: звук сразу на первую звуковую карту.
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+fn alsa_fallback_config() {
+    if std::env::var_os("ALSA_CONFIG_PATH").is_some()
+        || std::path::Path::new("/usr/share/alsa/alsa.conf").exists()
+    {
+        return;
+    }
+    let path = std::env::temp_dir().join("mus-term-alsa.conf");
+    let config = "pcm.!default { type plug slave.pcm { type hw card 0 device 0 } }\n\
+                  ctl.!default { type hw card 0 }\n";
+    if std::fs::write(&path, config).is_ok() {
+        // SAFETY: вызывается в самом начале main, до запуска других потоков.
+        unsafe { std::env::set_var("ALSA_CONFIG_PATH", &path) };
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "musl")))]
+fn alsa_fallback_config() {}
+
+/// Очищает экран и заставляет перерисовать всё. В отличие от `Terminal::clear`, не
+/// спрашивает у терминала позицию курсора: простые терминалы (консоли крошечных
+/// дистрибутивов, последовательный порт) на этот вопрос не отвечают.
+fn clear_screen<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> {
+    terminal
+        .backend_mut()
+        .clear_region(ratatui::backend::ClearType::All)?;
+    terminal.current_buffer_mut().reset();
+    terminal.swap_buffers();
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     tune_allocator();
-    let cli_paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    alsa_fallback_config();
+    let mut lite = false;
+    let cli_paths: Vec<PathBuf> = std::env::args_os()
+        .skip(1)
+        .filter(|arg| {
+            // `--lite` — лёгкий режим для слабых компьютеров.
+            let flag = arg == "--lite";
+            lite |= flag;
+            !flag
+        })
+        .map(PathBuf::from)
+        .collect();
 
     let mut app = App::new(cli_paths).map_err(|e| io::Error::other(e))?;
+    if lite {
+        app.enable_lite_mode("Флаг --lite");
+    }
 
     enable_raw_mode()?;
     let mut session = TerminalSession::default();
@@ -79,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.graphics.set_caps(caps);
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
-    terminal.clear()?;
+    clear_screen(&mut terminal)?;
 
     let mut replay = replay.into_iter();
 
@@ -92,9 +140,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             last_tick = now;
 
             app.tick(dt);
+            let frame_start = Instant::now();
             terminal.draw(|f| ui::draw(f, &mut app))?;
+            app.note_frame_time(frame_start.elapsed());
             if app.graphics.prepare_output(terminal.backend_mut())? {
-                terminal.clear()?;
+                clear_screen(&mut terminal)?;
                 terminal.draw(|f| ui::draw(f, &mut app))?;
             }
             app.graphics.present(terminal.backend_mut())?;

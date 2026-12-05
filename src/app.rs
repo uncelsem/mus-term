@@ -100,6 +100,8 @@ pub struct App {
     last_reindex: Option<std::time::Instant>,
     /// Трек, на который курсор списка встал вслед за музыкой в последний раз.
     followed_track: Option<TrackId>,
+    /// Замеры кадров для автоматического лёгкого режима: (всего, медленных).
+    frame_probe: Option<(u32, u32)>,
     pub scanned_count: usize,
     pub roots: Vec<PathBuf>,
 
@@ -191,7 +193,11 @@ impl App {
             runtime: find_js_runtime(),
         };
         app.folder_presets = suggested_music_folders();
-        app.legacy_console = crate::ui::terminal_graphics::legacy_windows_console();
+        // Текстовая консоль Linux (без X) знает только ASCII и псевдографику.
+        let linux_console = std::env::var("TERM").is_ok_and(|term| term == "linux");
+        app.legacy_console =
+            crate::ui::terminal_graphics::legacy_windows_console() || linux_console;
+        crate::ui::theme::set_plain_glyphs(linux_console);
         app.show_folder_picker = show_folder_picker;
         app.status_msg = startup_status.map(|message| (message, Instant::now()));
         app.roots = deduplicate_roots(roots);
@@ -240,6 +246,7 @@ impl App {
             reindex_pending: false,
             last_reindex: None,
             followed_track: None,
+            frame_probe: Some((0, 0)),
             scanned_count: 0,
             roots: Vec::new(),
             tracks_by_id: HashMap::new(),
@@ -1270,6 +1277,51 @@ impl App {
             let _ = self.audio.cmd_tx.send(AudioCommand::Stop);
         }
         self.delete_track_file(&path, &title);
+    }
+
+    /// Лёгкий режим для слабых компьютеров: статичная обложка, без визуализатора
+    /// и частиц — экран обновляется 2–4 раза в секунду, а не 15.
+    pub fn enable_lite_mode(&mut self, reason: &str) {
+        use crate::core::types::{CoverMode, VisualizerMode};
+        self.config.cover_mode = CoverMode::StaticGlow;
+        self.config.visualizer_mode = VisualizerMode::Off;
+        self.config.transition_particles = false;
+        self.graphics.invalidate();
+        self.persist_config();
+        self.set_status(format!(
+            "{reason}: включён лёгкий режим (статичная обложка, без визуализатора). Вернуть анимацию — T"
+        ));
+    }
+
+    /// Время отрисовки кадра. Если анимация на этом компьютере не успевает,
+    /// один раз сам включает лёгкий режим.
+    pub fn note_frame_time(&mut self, elapsed: std::time::Duration) {
+        use crate::core::types::{CoverMode, VisualizerMode};
+        let Some((total, slow)) = self.frame_probe.as_mut() else {
+            return;
+        };
+        let animated = self.config.cover_mode != CoverMode::StaticGlow
+            || self.config.visualizer_mode != VisualizerMode::Off;
+        if self.config.auto_lite || !animated {
+            self.frame_probe = None;
+            return;
+        }
+        // Первые кадры дольше из-за загрузки обложки и шрифтов терминала.
+        *total += 1;
+        if *total <= 10 {
+            return;
+        }
+        if elapsed.as_millis() > 60 {
+            *slow += 1;
+        }
+        if *total >= 50 {
+            let too_slow = *slow > 25;
+            self.frame_probe = None;
+            if too_slow {
+                self.config.auto_lite = true;
+                self.enable_lite_mode("Компьютер не успевает рисовать анимацию");
+            }
+        }
     }
 
     pub fn toggle_icon_set(&mut self) {

@@ -44,6 +44,9 @@ pub struct AppConfig {
     /// Свои клавиши: действие → клавиша (`T` → «Клавиши»); только изменённые.
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
+    /// Лёгкий режим уже включался сам на медленном компьютере: второй раз не трогаем.
+    #[serde(default)]
+    pub auto_lite: bool,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
@@ -90,6 +93,7 @@ impl Default for AppConfig {
             crossfade_secs: 0,
             skin: String::new(),
             keys: BTreeMap::new(),
+            auto_lite: false,
             extra: BTreeMap::new(),
         }
     }
@@ -263,6 +267,7 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         crossfade_secs,
         skin,
         keys,
+        auto_lite,
     );
     let current_output = (&current.audio_device, current.output_mode);
     let previous_output = (&previous.audio_device, previous.output_mode);

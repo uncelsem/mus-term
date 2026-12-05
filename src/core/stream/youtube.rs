@@ -122,6 +122,7 @@ pub fn spawn_stream_worker() -> (Sender<StreamRequest>, Receiver<StreamResult>) 
 }
 
 pub(crate) fn hidden_cmd(bin: &PathBuf) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cmd = Command::new(bin);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);

@@ -697,16 +697,16 @@ pub fn accent_sc() -> Color {
 }
 /// Полоса из `filled` заполненных символов.
 pub fn bar_fill(count: usize) -> String {
-    with(|s| s.bar_fill.repeat(count))
+    with(|s| plain_or(&s.bar_fill, "=").repeat(count))
 }
 pub fn bar_empty(count: usize) -> String {
-    with(|s| s.bar_empty.repeat(count))
+    with(|s| plain_or(&s.bar_empty, "-").repeat(count))
 }
 pub fn knob() -> String {
-    with(|s| s.knob.clone())
+    with(|s| plain_or(&s.knob, "O"))
 }
 pub fn rule(count: usize) -> String {
-    with(|s| s.rule.repeat(count))
+    with(|s| plain_or(&s.rule, "-").repeat(count))
 }
 /// Свой значок скина, если он задан.
 pub fn icon(icon: Icon) -> Option<String> {
@@ -718,6 +718,29 @@ pub fn icon_or(icon_kind: Icon, fallback: &str) -> String {
 }
 thread_local! {
     static ASCII: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+    static PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Только ASCII в полосах и разделителях: текстовая консоль Linux без X.
+pub fn set_plain_glyphs(plain: bool) {
+    PLAIN.with(|flag| flag.set(plain));
+}
+
+/// Символ скина или ASCII-замена, если терминал умеет только ASCII.
+fn plain_or(glyph: &str, fallback: &str) -> String {
+    if PLAIN.with(std::cell::Cell::get) && !glyph.is_ascii() {
+        fallback.to_owned()
+    } else {
+        glyph.to_owned()
+    }
+}
+
+/// Разделитель колонок с учётом ASCII-терминала.
+pub fn divider() -> String {
+    with(|s| plain_or(&s.layout.divider, "|"))
 }
 
 /// Простые значки (старая консоль Windows не рисует ▶ и подобные символы).

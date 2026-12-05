@@ -59,7 +59,7 @@ enum ActiveOutput {
     Shared(SharedOutput),
     #[cfg(windows)]
     Exclusive(ExclusiveOutput),
-    #[cfg(test)]
+    /// Без звукового выхода (нет звуковой карты или ALSA): плеер работает молча.
     Simulated(OutputFormatInfo),
 }
 
@@ -69,7 +69,6 @@ impl ActiveOutput {
             Self::Shared(s) => s.info(),
             #[cfg(windows)]
             Self::Exclusive(e) => e.info(),
-            #[cfg(test)]
             Self::Simulated(info) => info,
         }
     }
@@ -122,7 +121,19 @@ impl AudioEngine {
                 fallback_msg = Some(format!("{error} · выбран системный выход"));
                 opened
             }
-            Err(error) => return Err(error),
+            // Без звука плеер всё равно запускается: можно смотреть библиотеку и
+            // каталоги, а звук появится после выбора другого выхода в настройках.
+            Err(error) => {
+                fallback_msg = Some(format!("Звук недоступен: {error}"));
+                allocate_output(|_, _| {
+                    Ok(ActiveOutput::Simulated(OutputFormatInfo {
+                        device_name: "Нет звука".into(),
+                        sample_rate: 48_000,
+                        channels: 2,
+                        mode: OutputMode::Shared,
+                    }))
+                })?
+            }
         };
         let OpenedOutput {
             output,

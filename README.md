@@ -20,7 +20,7 @@
 
 Одна команда ставит и обновляет плеер. Запуск — `music`.
 
-**Linux** (Arch, Debian, Ubuntu, Fedora · x86_64 и aarch64) и **macOS** (Apple Silicon и Intel), в Терминале:
+**Linux** (Arch, Debian, Ubuntu, Fedora, Puppy, Tiny Core, Alpine · x86_64, aarch64, 32-битные x86 и ARM), **ChromeOS**, **FreeBSD** и **macOS** (Apple Silicon и Intel), в Терминале:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/uncelsem/mus-term/main/install.sh | sh
@@ -71,6 +71,14 @@ cp target/release/mus-term ~/.local/bin/music
 На macOS скачивается универсальный бинарник для Apple Silicon и Intel: звук идёт через CoreAudio, ничего доустанавливать не нужно, `~/.local/bin` добавляется в `PATH` для zsh. Для HD-обложек на Mac подойдут iTerm2, WezTerm или Kitty, в стандартном Терминале обложки рисуются символами.
 
 Linux-установщик кладёт плеер в `~/.local/bin/music`, при необходимости ставит звуковую библиотеку ALSA (спросит пароль `sudo`) и добавляет `~/.local/bin` в `PATH` для bash, zsh и fish. Windows-установщик кладёт `music.exe` в `%LOCALAPPDATA%\music-cli` и добавляет папку в `PATH`.
+
+**ChromeOS**: в настройках включи «Среда разработки Linux», открой приложение «Терминал» и выполни команду для Linux. Подходят и Intel-, и ARM-хромбуки.
+
+**Старые и крошечные дистрибутивы** (Puppy, Tiny Core, Alpine, системы с glibc старше 2.35): установщик сам скачивает статическую сборку `music-linux-*-static` — один файл без зависимостей, ALSA уже внутри. На Tiny Core для звука поставь драйверы: `tce-load -wi alsa alsa-config`. Если нет даже настроек ALSA, плеер выводит звук сразу на первую звуковую карту.
+
+**Очень старые компьютеры** (Pentium III, Athlon, 2000–2003 годы): для процессоров без SSE2 есть сборка `music-linux-i586-static`, установщик выбирает её сам. В ней нет https: играют локальные файлы и радио по http, YouTube и SoundCloud недоступны. Запускай с `music --lite` — лёгкий режим без анимаций; плеер и сам включает его, если кадры рисуются медленно. Нужен Linux (например, antiX или Tiny Core): Windows XP и 98 современный Rust не поддерживает.
+
+**FreeBSD**: та же команда; установщик поставит `alsa-lib` и `alsa-plugins` (мост к OSS).
 
 **Обновление** — та же команда. Новый релиз собирается автоматически после каждого изменения в `main`.
 
@@ -164,6 +172,7 @@ Linux-установщик кладёт плеер в `~/.local/bin/music`, пр
 - **`curl: (22) … 404` при установке.** Ещё публикуется новый релиз: подожди пару минут и повтори команду.
 - **`music: command not found` после установки.** Открой новый терминал: установщик добавил `~/.local/bin` в `PATH`. Или запусти напрямую `~/.local/bin/music`.
 - **Нет звука на Linux.** Нужна библиотека ALSA (`alsa-lib` на Arch, `libasound2` на Debian). С PipeWire и PulseAudio она работает через их ALSA-мост. Аудиовыход выбирается в настройках `O`.
+- **Нет звука на Tiny Core или Puppy.** Проверь, что звуковая карта видна: `ls /dev/snd`. На Tiny Core нужны расширения `alsa` и `alsa-config`. Без звуковой карты плеер всё равно запускается и пишет «Звук недоступен».
 - **Обложки выглядят блоками.** HD-картинки работают в Kitty, WezTerm, iTerm2, foot, Konsole и других терминалах с Sixel; в остальных используется режим `▀`. Переключение — `G`.
 
 ## Благодарности

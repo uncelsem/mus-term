@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# mus-term installer for Linux (Arch, Debian/Ubuntu, Fedora and others), macOS and Android (Termux)
+# mus-term installer for Linux (Arch, Debian/Ubuntu, Fedora, ChromeOS Linux, Puppy, Tiny Core and others),
+# FreeBSD, macOS and Android (Termux)
 # Usage: curl -fsSL https://raw.githubusercontent.com/uncelsem/mus-term/main/install.sh | sh
 
 set -eu
@@ -35,12 +36,22 @@ case "$OS" in
         ;;
     Linux)
         ;;
+    FreeBSD)
+        case "$ARCH" in
+            amd64|x86_64) ASSET="music-freebsd-x86_64" ;;
+            *)
+                echo "Only 64-bit x86 is built for FreeBSD (found: $ARCH)." >&2
+                echo "Build from source instead: cargo build --release --locked" >&2
+                exit 1
+                ;;
+        esac
+        ;;
     *)
         echo "Unsupported system: $OS. Build from source: cargo build --release --locked" >&2
         exit 1
         ;;
 esac
-[ "$OS" = "Darwin" ] || [ "$OS" = "Android" ] || case "$ARCH" in
+[ "$OS" != "Linux" ] || case "$ARCH" in
     x86_64|amd64)
         ASSET="music-linux-x86_64"
         ;;
@@ -60,6 +71,34 @@ esac
         exit 1
         ;;
 esac
+
+# Обычная сборка требует glibc 2.35 или новее. Старым и крошечным системам (Puppy,
+# Tiny Core, Alpine с musl, старые Debian/Ubuntu) нужна статическая: один файл без
+# зависимостей. Компьютеры без SSE2 (Pentium III, Athlon) получают сборку i586.
+STATIC=""
+if [ "$OS" = "Linux" ]; then
+    glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p')"
+    major="${glibc%%.*}"
+    minor="${glibc#*.}"
+    minor="${minor%%.*}"
+    if [ -z "$glibc" ] || [ "${major:-0}" -lt 2 ] 2>/dev/null \
+        || { [ "${major:-0}" -eq 2 ] && [ "${minor:-0}" -lt 35 ]; } 2>/dev/null; then
+        STATIC=1
+    fi
+    [ -n "${MUS_TERM_STATIC:-}" ] && STATIC=1
+    case "$ASSET" in
+        music-linux-i686)
+            if [ -r /proc/cpuinfo ] && ! grep -qw sse2 /proc/cpuinfo; then
+                ASSET="music-linux-i586-static"
+            elif [ -n "$STATIC" ]; then
+                ASSET="music-linux-i686-static"
+            fi
+            ;;
+        music-linux-x86_64|music-linux-aarch64)
+            [ -n "$STATIC" ] && ASSET="${ASSET}-static"
+            ;;
+    esac
+fi
 
 DOWNLOAD_URL="https://github.com/${OWNER}/${REPO}/releases/latest/download/${ASSET}"
 
@@ -102,7 +141,18 @@ install_alsa() {
 
 echo "Installing mus-term (${OS} ${ARCH})..."
 # macOS plays through CoreAudio; Linux needs the ALSA library.
-if [ "$OS" = "Linux" ] && ! has_alsa; then
+# The static build carries ALSA inside.
+NEEDS_ALSA=""
+case "$ASSET" in
+    music-linux-*-static) ;;
+    music-linux-*) NEEDS_ALSA=1 ;;
+esac
+if [ "$OS" = "FreeBSD" ] && ! pkg info -e alsa-lib >/dev/null 2>&1; then
+    echo "Installing alsa-lib and its OSS bridge (needs root)..."
+    as_root pkg install -y alsa-lib alsa-plugins || \
+        echo "Warning: install them yourself: pkg install alsa-lib alsa-plugins" >&2
+fi
+if [ -n "$NEEDS_ALSA" ] && ! has_alsa; then
     install_alsa || {
         echo "Warning: could not install the ALSA library (libasound.so.2)." >&2
         echo "Install it with your package manager: alsa-lib (Arch) or libasound2 (Debian)." >&2

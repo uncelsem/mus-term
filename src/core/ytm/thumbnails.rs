@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 pub const SMALL_SIDE: u16 = 8;
 pub const LARGE_SIDE: u16 = 16;
-/// Около 50 обложек 192×192: хватает на видимую сетку и соседние ряды.
-const CACHE_BUDGET: usize = 8 * 1024 * 1024;
+/// Около 100 обложек 192×192: видимая сетка на большом экране и соседние ряды
+/// помещаются целиком, и обложки не вытесняют друг друга (иначе они мигают).
+const CACHE_BUDGET: usize = 16 * 1024 * 1024;
 const MAX_PENDING: usize = 64;
 const WORKERS: usize = 2;
 const MAX_BYTES: u64 = 2 * 1024 * 1024;

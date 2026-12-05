@@ -128,7 +128,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
             player_pane::draw(frame, app, player_area);
 
-            let divider = format!(" {} ", layout.divider);
+            let divider = format!(" {} ", theme::divider());
             let vlines: Vec<Line> = (0..cols[2].height)
                 .map(|_| {
                     Line::from(Span::styled(
