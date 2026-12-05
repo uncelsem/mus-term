@@ -17,8 +17,9 @@ if [ "$(uname -o 2>/dev/null)" = "Android" ] || [ -n "${TERMUX_VERSION:-}" ]; th
     OS="Android"
     case "$ARCH" in
         aarch64|arm64) ASSET="music-android-aarch64" ;;
+        armv7l|armv8l|arm) ASSET="music-android-armv7" ;;
         *)
-            echo "Only 64-bit ARM phones are supported on Android (found: $ARCH)." >&2
+            echo "Only ARM phones are supported on Android (found: $ARCH)." >&2
             exit 1
             ;;
     esac
@@ -46,6 +47,13 @@ esac
     aarch64|arm64)
         ASSET="music-linux-aarch64"
         ;;
+    i386|i486|i586|i686|x86)
+        ASSET="music-linux-i686"
+        ;;
+    armv7l|armv7|armv8l|armhf)
+        # 32-bit ARM, for example Raspberry Pi OS 32-bit.
+        ASSET="music-linux-armv7"
+        ;;
     *)
         echo "Unsupported architecture: $ARCH" >&2
         echo "Build from source instead: cargo build --release --locked" >&2
@@ -69,7 +77,7 @@ has_alsa() {
     if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libasound\.so\.2'; then
         return 0
     fi
-    for dir in /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu /lib/x86_64-linux-gnu /lib/aarch64-linux-gnu; do
+    for dir in /usr/lib /usr/lib64 /usr/lib32 /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu /usr/lib/i386-linux-gnu /usr/lib/arm-linux-gnueabihf /lib/x86_64-linux-gnu /lib/aarch64-linux-gnu /lib/i386-linux-gnu /lib/arm-linux-gnueabihf; do
         [ -e "$dir/libasound.so.2" ] && return 0
     done
     return 1

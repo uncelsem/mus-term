@@ -58,6 +58,62 @@ jobs:
           name: music-linux-aarch64
           path: release-assets/music-linux-aarch64
 
+  build-linux-32bit:
+    name: Linux 32-bit (${{ matrix.arch }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: i686
+            target: i686-unknown-linux-gnu
+            debarch: i386
+            triple: i386-linux-gnu
+            packages: gcc-multilib
+            cc: gcc
+          - arch: armv7
+            target: armv7-unknown-linux-gnueabihf
+            debarch: armhf
+            triple: arm-linux-gnueabihf
+            packages: gcc-arm-linux-gnueabihf
+            cc: arm-linux-gnueabihf-gcc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the 32-bit ALSA library and compiler
+        run: |
+          sudo dpkg --add-architecture ${{ matrix.debarch }}
+          if [ "${{ matrix.debarch }}" = "armhf" ]; then
+            # ARM packages live on ports.ubuntu.com, the usual mirrors have only x86.
+            sudo sed -i 's/^deb \(http\)/deb [arch=amd64,i386] \1/' /etc/apt/sources.list
+            sudo find /etc/apt/sources.list.d -name '*.list' -exec sed -i 's/^deb \(http\)/deb [arch=amd64,i386] \1/' {} +
+            for suite in jammy jammy-updates jammy-security; do
+              echo "deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports $suite main universe" | sudo tee -a /etc/apt/sources.list.d/armhf.list
+            done
+          fi
+          sudo apt-get update
+          sudo apt-get install -y pkg-config ${{ matrix.packages }} libasound2-dev:${{ matrix.debarch }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build release binary
+        env:
+          PKG_CONFIG_ALLOW_CROSS: "1"
+          PKG_CONFIG_PATH: /usr/lib/${{ matrix.triple }}/pkgconfig
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+          CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }}
+          mkdir -p release-assets
+          cp target/${{ matrix.target }}/release/mus-term release-assets/music-linux-${{ matrix.arch }}
+          chmod +x release-assets/music-linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-linux-${{ matrix.arch }}
+          path: release-assets/music-linux-${{ matrix.arch }}
+
   build-macos:
     name: macOS (Apple Silicon + Intel)
     runs-on: macos-latest
@@ -99,17 +155,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run tests
         run: cargo test --locked
-      - name: Build release binary
-        run: cargo build --release --locked
+      - name: Build release binaries (64-bit and 32-bit)
+        run: |
+          rustup target add i686-pc-windows-msvc
+          cargo build --release --locked
+          cargo build --release --locked --target i686-pc-windows-msvc
       - name: Prepare artifact
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item target/release/mus-term.exe release-assets/music.exe
+          Copy-Item target/i686-pc-windows-msvc/release/mus-term.exe release-assets/music-x86.exe
       - uses: actions/upload-artifact@v4
         with:
           name: music-windows-x86_64
-          path: release-assets/music.exe
+          path: |
+            release-assets/music.exe
+            release-assets/music-x86.exe
 
   build-android:
     name: Android (Termux + APK, arm64)
@@ -118,7 +180,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
@@ -129,10 +191,16 @@ jobs:
           export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
           export AR_aarch64_linux_android="$bin/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
+          export CC_armv7_linux_androideabi="$bin/armv7a-linux-androideabi26-clang"
+          export AR_armv7_linux_androideabi="$bin/llvm-ar"
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$bin/armv7a-linux-androideabi26-clang"
           cargo build --release --locked --target aarch64-linux-android
-          mkdir -p release-assets android/app/src/main/jniLibs/arm64-v8a
+          cargo build --release --locked --target armv7-linux-androideabi
+          mkdir -p release-assets android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a
           cp target/aarch64-linux-android/release/mus-term release-assets/music-android-aarch64
+          cp target/armv7-linux-androideabi/release/mus-term release-assets/music-android-armv7
           cp target/aarch64-linux-android/release/mus-term android/app/src/main/jniLibs/arm64-v8a/libmusic.so
+          cp target/armv7-linux-androideabi/release/mus-term android/app/src/main/jniLibs/armeabi-v7a/libmusic.so
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -160,6 +228,7 @@ jobs:
           name: music-android
           path: |
             release-assets/music-android-aarch64
+            release-assets/music-android-armv7
             release-assets/mus-term.apk
 
   release:
@@ -175,7 +244,7 @@ jobs:
       && needs.build-linux-x64.result == 'success'
       && needs.build-linux-arm64.result == 'success'
       && needs.build-windows-x64.result == 'success'
-    needs: [build-linux-x64, build-linux-arm64, build-macos, build-windows-x64, build-android]
+    needs: [build-linux-x64, build-linux-arm64, build-linux-32bit, build-macos, build-windows-x64, build-android]
     runs-on: ubuntu-latest
     concurrency:
       group: release
@@ -217,5 +286,9 @@ jobs:
             artifacts/music-linux-aarch64
             artifacts/music-macos-universal
             artifacts/music.exe
+            artifacts/music-x86.exe
+            artifacts/music-linux-i686
+            artifacts/music-linux-armv7
+            artifacts/music-android-armv7
             artifacts/music-android-aarch64
             artifacts/mus-term.apk
