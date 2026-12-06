@@ -215,8 +215,21 @@ fn known_iterm(program: Option<&str>, terminal: Option<&str>, wezterm: Option<&s
 
 /// Старая консоль Windows (cmd.exe или PowerShell без Windows Terminal): её шрифт
 /// не знает многих символов (♥ ▶ ⏮), а картинки она не показывает вовсе.
+/// Плеер запущен в своём окне, а не в консоли.
+static WINDOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg_attr(not(feature = "app"), allow(dead_code))]
+pub fn set_windowed() {
+    WINDOWED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn windowed() -> bool {
+    WINDOWED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn legacy_windows_console() -> bool {
     cfg!(windows)
+        && !WINDOWED.load(std::sync::atomic::Ordering::Relaxed)
         && [
             "WT_SESSION",
             "TERM_PROGRAM",

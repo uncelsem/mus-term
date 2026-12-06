@@ -194,7 +194,8 @@ impl App {
         };
         app.folder_presets = suggested_music_folders();
         // Текстовая консоль Linux (без X) знает только ASCII и псевдографику.
-        let linux_console = std::env::var("TERM").is_ok_and(|term| term == "linux");
+        let linux_console = !crate::ui::terminal_graphics::windowed()
+            && std::env::var("TERM").is_ok_and(|term| term == "linux");
         app.legacy_console =
             crate::ui::terminal_graphics::legacy_windows_console() || linux_console;
         crate::ui::theme::set_plain_glyphs(linux_console);

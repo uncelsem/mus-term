@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=mus-term
+GenericName=Music Player
+GenericName[ru]=Музыкальный плеер
+Comment=Music player with cover art, Winamp skins, YouTube Music, SoundCloud and radio
+Comment[ru]=Музыкальный плеер с обложками, скинами Winamp, YouTube Music, SoundCloud и радио
+Exec=mus-term %F
+Icon=mus-term
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=mus-term

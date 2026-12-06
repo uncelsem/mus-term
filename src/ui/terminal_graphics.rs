@@ -14,7 +14,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-pub use probe::{legacy_windows_console, probe};
+#[cfg(feature = "app")]
+pub use probe::set_windowed;
+pub use probe::{legacy_windows_console, probe, windowed};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GraphicsProtocol {
@@ -23,6 +25,8 @@ pub enum GraphicsProtocol {
     ITerm2,
     /// Старая консоль Windows: картинка рисуется функциями GDI прямо в окно консоли.
     Gdi,
+    /// Окно приложения: готовые пиксели BGRA рисует само окно.
+    Window,
     #[default]
     None,
 }
@@ -59,6 +63,17 @@ impl TerminalCaps {
             protocol: GraphicsProtocol::Sixel,
             cell: Some((8, 17)),
             background: [0; 3],
+            reason: "",
+        }
+    }
+
+    /// Возможности окна приложения: картинки есть всегда, ячейка известна точно.
+    #[cfg_attr(not(feature = "app"), allow(dead_code))]
+    pub fn window(cell: (u16, u16), background: [u8; 3]) -> Self {
+        Self {
+            protocol: GraphicsProtocol::Window,
+            cell: Some(cell),
+            background,
             reason: "",
         }
     }
@@ -103,6 +118,7 @@ impl TerminalCaps {
             GraphicsProtocol::Sixel => "Графика · Sixel".into(),
             GraphicsProtocol::ITerm2 => "Графика · iTerm2".into(),
             GraphicsProtocol::Gdi => "Графика · консоль Windows (GDI)".into(),
+            GraphicsProtocol::Window => "Графика · окно приложения".into(),
             GraphicsProtocol::None => format!("Графика · Pixel · {}", self.reason),
         }
     }
@@ -192,7 +208,7 @@ impl Job {
             RasterSource::Thumbnail(image)
                 if matches!(
                     self.protocol,
-                    GraphicsProtocol::Sixel | GraphicsProtocol::Gdi
+                    GraphicsProtocol::Sixel | GraphicsProtocol::Gdi | GraphicsProtocol::Window
                 ) =>
             {
                 image::imageops::resize(
@@ -329,7 +345,7 @@ impl GraphicsManager {
     pub fn invalidate(&mut self) {
         self.invalidated = true;
         self.wanted.clear();
-        if self.caps.protocol == GraphicsProtocol::Gdi {
+        if self.pixel_output() {
             // В консоли Windows готовые кадры остаются верными: держим их, пока не
             // придут новые, чтобы картинка не пропадала и не мигала.
             for state in self.surfaces.values_mut() {
@@ -346,6 +362,10 @@ impl GraphicsManager {
 
     pub fn resize(&mut self) {
         self.invalidate();
+        if self.caps.protocol == GraphicsProtocol::Window {
+            // Размер ячейки окна задаёт само окно.
+            return;
+        }
         // В старой консоли запасной размер ячейки не учитывает масштаб экрана:
         // берём его заново по окну, иначе после ресайза картинка мельчает.
         let cell = if self.caps.protocol == GraphicsProtocol::Gdi {
@@ -473,8 +493,10 @@ impl GraphicsManager {
             // небольшого размера (72 кадра помещаются в кэш), статичной — побольше.
             let animated = request.mode != CoverMode::StaticGlow;
             let limit = match protocol {
-                GraphicsProtocol::Gdi if animated => 400,
+                GraphicsProtocol::Gdi | GraphicsProtocol::Window if animated => 400,
                 GraphicsProtocol::Gdi => 720,
+                // Окно рисует картинки без потерь: рамки скинов Winamp остаются чёткими.
+                GraphicsProtocol::Window => 2560,
                 _ => 400,
             };
             if width.max(height) > limit {
@@ -487,7 +509,12 @@ impl GraphicsManager {
             }
         };
         let animated = request.mode != CoverMode::StaticGlow;
-        if size.0.saturating_mul(size.1) > 1_500_000
+        let pixel_limit = if protocol == GraphicsProtocol::Window {
+            4_000_000
+        } else {
+            1_500_000
+        };
+        if size.0.saturating_mul(size.1) > pixel_limit
             && !(animated && protocol == GraphicsProtocol::Sixel)
         {
             return false;
@@ -557,8 +584,8 @@ impl GraphicsManager {
         let cover_transition = cover && previous.is_some_and(|p| p.rect == request.rect);
         // GDI растягивает кадр на любую область: пока считается кадр нового размера
         // или новой обложки, показываем прежний, а не пустое место.
-        let gdi_hold =
-            protocol == GraphicsProtocol::Gdi && (cover || ready.key.texture == key.texture);
+        let gdi_hold = matches!(protocol, GraphicsProtocol::Gdi | GraphicsProtocol::Window)
+            && (cover || ready.key.texture == key.texture);
         if !gdi_hold && (ready.key.size != key.size || !(same_cycle || cover_transition)) {
             return false;
         }
@@ -598,6 +625,13 @@ impl GraphicsManager {
     /// On terminals without image deletion, clear and draw the text buffer again
     /// when a placement leaves its old rectangle.
     pub fn prepare_output(&mut self, mut writer: impl Write) -> io::Result<bool> {
+        if self.caps.protocol == GraphicsProtocol::Window {
+            // Окно перерисовывает текст под ушедшими картинками само.
+            self.active
+                .retain(|surface, previous| self.wanted.get(surface) == Some(previous));
+            self.invalidated = false;
+            return Ok(false);
+        }
         if self.caps.protocol == GraphicsProtocol::Gdi {
             // Вместо очистки всего экрана (она мигает) консоль перерисовывает текст
             // только там, где картинка была, но больше не стоит.
@@ -650,6 +684,32 @@ impl GraphicsManager {
         self.wanted.values().map(|p| p.rect).collect()
     }
 
+    /// Картинки выводятся готовыми пикселями (консоль GDI или окно приложения).
+    fn pixel_output(&self) -> bool {
+        matches!(
+            self.caps.protocol,
+            GraphicsProtocol::Gdi | GraphicsProtocol::Window
+        )
+    }
+
+    /// Картинки для окна приложения: область, размер пикселей и сами пиксели BGRA.
+    #[cfg_attr(not(feature = "app"), allow(dead_code))]
+    pub fn window_images(&self) -> Vec<(Rect, (u32, u32), &[u8])> {
+        if self.caps.protocol != GraphicsProtocol::Window {
+            return Vec::new();
+        }
+        self.active
+            .iter()
+            .filter_map(|(surface, placement)| {
+                if let Some((_, size, pixels)) = self.scaled.get(surface) {
+                    return Some((placement.rect, *size, pixels.as_slice()));
+                }
+                let ready = self.surfaces.get(surface)?.ready.as_ref()?;
+                Some((placement.rect, ready.key.size, ready.data.as_slice()))
+            })
+            .collect()
+    }
+
     /// Картинки в старой консоли Windows, которые надо подновлять.
     pub fn gdi_active(&self) -> bool {
         self.caps.protocol == GraphicsProtocol::Gdi && !self.active.is_empty()
@@ -675,7 +735,7 @@ impl GraphicsManager {
     }
 
     pub fn present(&mut self, mut writer: impl Write) -> io::Result<()> {
-        if self.caps.protocol == GraphicsProtocol::Gdi {
+        if self.pixel_output() {
             // Консоль сама перерисовывает текст и может затереть картинку:
             // выводим все картинки на каждом кадре.
             writer.flush()?;
@@ -732,7 +792,7 @@ impl GraphicsManager {
                 GraphicsProtocol::Kitty => kitty(&mut writer, placement.id, rect, &ready.data)?,
                 GraphicsProtocol::Sixel => writer.write_all(&ready.data)?,
                 GraphicsProtocol::ITerm2 => iterm(&mut writer, rect, &ready.data)?,
-                GraphicsProtocol::Gdi | GraphicsProtocol::None => {}
+                GraphicsProtocol::Gdi | GraphicsProtocol::Window | GraphicsProtocol::None => {}
             }
         }
         writer.write_all(b"\x1b8")?;
@@ -756,7 +816,7 @@ pub fn erase_all(protocol: GraphicsProtocol, mut writer: impl Write) -> io::Resu
         GraphicsProtocol::Sixel | GraphicsProtocol::ITerm2 | GraphicsProtocol::Gdi => {
             writer.write_all(b"\x1b[2J")?
         }
-        GraphicsProtocol::None => {}
+        GraphicsProtocol::Window | GraphicsProtocol::None => {}
     }
     writer.flush()
 }
@@ -990,7 +1050,7 @@ fn encode(
     background: [u8; 3],
 ) -> io::Result<Vec<u8>> {
     let (width, height) = image.dimensions();
-    if protocol == GraphicsProtocol::Gdi {
+    if matches!(protocol, GraphicsProtocol::Gdi | GraphicsProtocol::Window) {
         // Готовые пиксели BGRA для StretchDIBits; прозрачность смешана с фоном консоли.
         composite_background(&mut image, background);
         let mut pixels = image.into_raw();

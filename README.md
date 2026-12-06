@@ -37,6 +37,19 @@ irm https://raw.githubusercontent.com/uncelsem/mus-term/main/install.ps1 | iex
 - **APK**: скачай [`mus-term.apk`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term.apk) и установи. Терминал встроен, плеер сам открывает папку «Музыка» телефона. Под экраном есть ряд кнопок: стрелки, ESC, пауза, ♥ и «Вставить». Щипок меняет размер шрифта.
 - **Termux**: та же команда, что для Linux, ставит плеер в Termux. Для доступа к музыке телефона один раз выполни `termux-setup-storage`, потом запускай `music ~/storage/music`.
 
+### Приложение в своём окне
+
+Тот же плеер, но в собственном окне с иконкой, без терминала: обложки и скины Winamp рисуются настоящими картинками в любой системе. Со скином Winamp окно само принимает его размер.
+
+- **Windows**: [`mus-term-setup.exe`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term-setup.exe) — установщик с ярлыком в меню «Пуск». Без установки: [`mus-term-app.exe`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term-app.exe) (32-битная Windows — [`mus-term-app-x86.exe`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term-app-x86.exe)).
+- **macOS**: [`mus-term-macos.dmg`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term-macos.dmg) — перетащи mus-term в «Программы». Приложение не подписано Apple: при первом запуске открой его через правый клик → «Открыть» (или «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть»).
+- **Linux**: [`mus-term-x86_64.AppImage`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term-x86_64.AppImage) или [`mus-term-aarch64.AppImage`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term-aarch64.AppImage): `chmod +x mus-term-*.AppImage` и запускай.
+- **Android**: приложение — это [`mus-term.apk`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term.apk) выше.
+
+В окне: `Ctrl` `+` / `Ctrl` `-` (или `Ctrl` + колесо мыши) меняют размер текста, `Ctrl` `0` возвращает обычный, `F11` — во весь экран. Файлы и скины `.wsz` можно перетаскивать прямо в окно.
+
+Windows с включённым Smart App Control может не пустить неподписанное приложение — тогда пользуйся терминальной версией.
+
 <details>
 <summary>Другие способы: wget, CMD, пакет для Arch, сборка из исходников</summary>
 
@@ -65,6 +78,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubus
 cargo build --release --locked
 cp target/release/mus-term ~/.local/bin/music
 ```
+
+Приложение в окне собирается с `--features app` (на Linux для запуска нужны библиотеки X11 или Wayland, они есть в любом рабочем столе).
 
 </details>
 

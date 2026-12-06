@@ -1,7 +1,12 @@
+// Приложение в своём окне не открывает консоль в Windows.
+#![cfg_attr(all(windows, feature = "app"), windows_subsystem = "windows")]
+
 mod app;
 mod config;
 mod core;
 mod ui;
+#[cfg(feature = "app")]
+mod window;
 
 use app::App;
 use crossterm::event::{
@@ -200,22 +205,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tune_allocator();
     alsa_fallback_config();
     let mut lite = false;
+    let mut tui = !cfg!(feature = "app");
     let cli_paths: Vec<PathBuf> = std::env::args_os()
         .skip(1)
         .filter(|arg| {
             // `--lite` — лёгкий режим для слабых компьютеров.
             let flag = arg == "--lite";
             lite |= flag;
-            !flag
+            // `--tui` — приложение работает в терминале, как обычная сборка.
+            let terminal = arg == "--tui";
+            tui |= terminal;
+            !flag && !terminal
         })
         .map(PathBuf::from)
         .collect();
 
+    #[cfg(feature = "app")]
+    if !tui {
+        ui::terminal_graphics::set_windowed();
+        window::extend_path();
+    }
     let mut app = App::new(cli_paths).map_err(|e| io::Error::other(e))?;
     if lite {
         app.enable_lite_mode("Флаг --lite");
     }
+    #[cfg(feature = "app")]
+    if !tui {
+        return window::run(app);
+    }
+    run_terminal(app)
+}
 
+fn run_terminal(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
     enable_raw_mode()?;
     let mut session = TerminalSession::default();
     let mut stdout = io::stdout();

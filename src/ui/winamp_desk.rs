@@ -43,6 +43,18 @@ thread_local! {
     static FRAME: RefCell<Option<(u64, Arc<RgbaImage>)>> = const { RefCell::new(None) };
 }
 
+/// Размер окна приложения в пикселях, при котором экран Winamp встаёт в масштабе
+/// `scale` целиком: главное окно, картинка под ним, плейлист и строка подсказок.
+#[cfg_attr(not(feature = "app"), allow(dead_code))]
+pub fn window_pixels(scale: f32, cell: (u32, u32)) -> (u32, u32) {
+    let (cw, ch) = (cell.0.max(1) as f32, cell.1.max(1) as f32);
+    let cols = (winamp_player::WIDTH as f32 * scale / cw).ceil() + 1.0;
+    let shown = (winamp_player::HEIGHT + EQ_SHOWN) as f32 * scale;
+    // Главное окно с картинкой — около половины высоты, остальное — плейлист.
+    let rows = (shown / (ch * 0.5)).ceil() + 2.0;
+    ((cols * cw) as u32, (rows * ch) as u32)
+}
+
 /// Рисует экран Winamp. `area` — всё окно терминала, кроме строки подсказок.
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect, sprites: &Sprites) {
     let cell = app.graphics.caps().cell().unwrap_or((8, 16));
