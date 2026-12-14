@@ -18,6 +18,8 @@
 
 ## Установка
 
+**Без установки, в браузере:** [uncelsem.github.io/mus-term](https://uncelsem.github.io/mus-term/) — своя музыка из папки (файлы никуда не загружаются, браузер играет их прямо с диска), интернет-радио, ♥ любимые и скины Winamp. Работает на компьютере и телефоне, открывается и без интернета; Chrome и Edge запоминают папку с музыкой. YouTube Music и SoundCloud браузер напрямую не пускает — они есть в версиях ниже.
+
 Одна команда ставит и обновляет плеер. Запуск — `music`.
 
 **Linux** (Arch, Debian, Ubuntu, Fedora, Puppy, Tiny Core, Alpine · x86_64, aarch64, 32-битные x86 и ARM), **ChromeOS**, **FreeBSD** и **macOS** (Apple Silicon и Intel), в Терминале:
