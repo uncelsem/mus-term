@@ -26,6 +26,7 @@ pub enum Action {
     Visualizer,
     Search,
     Like,
+    TrackRadio,
     Favorite,
     Crossfade,
     Sort,
@@ -36,7 +37,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 22] = [
+    pub const ALL: [Action; 23] = [
         Action::PlayPause,
         Action::Next,
         Action::Previous,
@@ -52,6 +53,7 @@ impl Action {
         Action::Visualizer,
         Action::Search,
         Action::Like,
+        Action::TrackRadio,
         Action::Favorite,
         Action::Crossfade,
         Action::Sort,
@@ -79,6 +81,7 @@ impl Action {
             Action::Visualizer => "visualizer",
             Action::Search => "search",
             Action::Like => "like",
+            Action::TrackRadio => "track_radio",
             Action::Favorite => "favorite",
             Action::Crossfade => "crossfade",
             Action::Sort => "sort",
@@ -106,6 +109,7 @@ impl Action {
             Action::Visualizer => "Визуализатор",
             Action::Search => "Поиск",
             Action::Like => "Сердечко",
+            Action::TrackRadio => "Радио по треку",
             Action::Favorite => "Станция в избранное",
             Action::Crossfade => "Плавный переход",
             Action::Sort => "Сортировка",
@@ -133,6 +137,7 @@ impl Action {
             Action::Visualizer => 'e',
             Action::Search => '/',
             Action::Like => 'l',
+            Action::TrackRadio => 'w',
             Action::Favorite => 'b',
             Action::Crossfade => 'x',
             Action::Sort => 's',

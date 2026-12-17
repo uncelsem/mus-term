@@ -1,11 +1,13 @@
 use super::App;
 use super::ytm_account::AccountState;
 use crate::core::queue::{QueueSource, RadioContinuation, ytm_track_id};
-use crate::core::types::SourceTab;
+use crate::core::types::{SourceTab, TrackId};
 use crate::core::ytm::model::*;
 use crate::core::ytm::thumbnails::ThumbnailLoader;
 use crate::core::ytm::worker::{CatalogRequest, CatalogResponse, PageKey};
 use crate::ui::text_input::TextField;
+
+mod track_radio;
 
 #[derive(Clone, Debug)]
 pub struct BrowserPage {
@@ -104,6 +106,12 @@ pub struct YtmState {
     mix_tokens: std::collections::HashSet<String>,
     mix_waiting_at_eof: bool,
     home_requested: bool,
+    /// Радио по треку: ищем на YouTube Music песню, которая играет локально или на станции.
+    seed_search: Option<track_radio::SeedSearch>,
+    /// Название трека, от которого строится радио: для сообщений.
+    radio_title: Option<String>,
+    /// Та же песня, найденная на YouTube Music: она уже играет из файла, повторять её не нужно.
+    radio_skip: Option<TrackId>,
 }
 
 impl Default for YtmState {
@@ -129,6 +137,9 @@ impl Default for YtmState {
             mix_tokens: Default::default(),
             mix_waiting_at_eof: false,
             home_requested: false,
+            seed_search: None,
+            radio_title: None,
+            radio_skip: None,
         }
     }
 }
@@ -168,6 +179,8 @@ impl YtmState {
         self.starting_wave = false;
         self.mix_tokens.clear();
         self.mix_waiting_at_eof = false;
+        self.radio_title = None;
+        self.radio_skip = None;
     }
 }
 
@@ -183,7 +196,7 @@ impl App {
         }
     }
 
-    fn ytm_key(&mut self, target: BrowseTarget, page_key: u64) -> PageKey {
+    pub(super) fn ytm_key(&mut self, target: BrowseTarget, page_key: u64) -> PageKey {
         PageKey {
             request_id: self.alloc_req(),
             session_generation: self.ytm.session_generation,
@@ -592,7 +605,10 @@ impl App {
     }
 
     pub(super) fn wait_for_mix(&mut self) {
-        if self.ytm.pending_mix.is_some() || self.queue.continuation.is_some() {
+        if self.ytm.pending_mix.is_some()
+            || self.queue.continuation.is_some()
+            || self.ytm.seed_search.is_some()
+        {
             self.ytm.mix_waiting_at_eof = true;
         }
     }
@@ -601,7 +617,14 @@ impl App {
         if response.key.session_generation != self.ytm.session_generation {
             return;
         }
-        if self.ytm.pending_page.as_ref() == Some(&response.key) {
+        if self
+            .ytm
+            .seed_search
+            .as_ref()
+            .is_some_and(|search| search.key == response.key)
+        {
+            self.radio_seed_found(response.result);
+        } else if self.ytm.pending_page.as_ref() == Some(&response.key) {
             self.ytm.pending_page = None;
             self.ytm.current.result(response.result);
             self.hitboxes.invalidate();
@@ -647,7 +670,9 @@ impl App {
                     let tracks: Vec<_> = tracks
                         .into_iter()
                         .filter(|(id, _)| {
-                            (starting || !self.queue.contains_track(*id)) && seen.insert(*id)
+                            (starting || !self.queue.contains_track(*id))
+                                && self.ytm.radio_skip != Some(*id)
+                                && seen.insert(*id)
                         })
                         .collect();
                     let continuation = page
@@ -667,6 +692,7 @@ impl App {
                         }
                         return;
                     }
+                    let added = tracks.len();
                     self.queue.append(tracks);
                     self.queue.continuation = continuation;
                     if self.queue.remaining() == 0 && self.queue.continuation.is_none() {
@@ -677,12 +703,21 @@ impl App {
                     } else {
                         self.prime_next_track();
                     }
+                    // После переключения, иначе сообщение затрёт «Загрузка…» следующего трека.
+                    if added > 0
+                        && let Some(title) = &self.ytm.radio_title
+                    {
+                        self.set_status(format!("Радио по «{title}»: добавлено {added} похожих"));
+                    }
                 }
-                Err(status) => self.set_status(
-                    status
-                        .message()
-                        .unwrap_or("Продолжение «Моей волны» недоступно"),
-                ),
+                Err(status) => {
+                    let fallback = if self.ytm.radio_title.is_some() {
+                        "Радио по треку недоступно"
+                    } else {
+                        "Продолжение «Моей волны» недоступно"
+                    };
+                    self.set_status(status.message().unwrap_or(fallback))
+                }
             }
         }
     }
