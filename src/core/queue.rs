@@ -73,6 +73,14 @@ impl QueueState {
         }
     }
 
+    /// Убирает всё, что стоит после играющего трека: радио по треку продолжит очередь заново.
+    pub fn truncate_after_current(&mut self) {
+        if let Some(pos) = self.position {
+            self.entries.truncate(pos + 1);
+            self.revision += 1;
+        }
+    }
+
     #[cfg(test)]
     pub fn position(&self) -> Option<usize> {
         self.position

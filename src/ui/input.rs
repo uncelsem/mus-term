@@ -354,6 +354,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('d') | KeyCode::Char('D') => app.download_selected_yt(),
         KeyCode::Char('l' | 'L') => app.heart_soundcloud(),
+        KeyCode::Char('w' | 'W') => app.track_radio(),
         KeyCode::Char('x' | 'X') => app.cycle_crossfade(),
         KeyCode::Char('t' | 'T') => crate::ui::customize::open(app),
         KeyCode::Delete if app.view_mode == PlayerView::Split => match app.active_tab {
