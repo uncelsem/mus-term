@@ -373,7 +373,92 @@ function renderEmpty() {
 }
 
 const pool = [];
-const touch = matchMedia("(pointer: coarse)");
+
+// --- Сенсорный экран ---
+// Режим включается от первого касания пальцем и выключается от мыши:
+// на ноутбуке с тачскрином работает и то и другое.
+let touchMode = false;
+function setTouch(on) {
+  if (on === touchMode) return;
+  touchMode = on;
+  document.body.classList.toggle("touch", on);
+  measureRow();
+  refresh(true);
+}
+window.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "touch" || e.pointerType === "pen") setTouch(true);
+  else if (e.pointerType === "mouse") setTouch(false);
+}, { capture: true, passive: true });
+
+/** Свайп и касание: fn получает dx, dy и признак простого касания. */
+function gesture(el, handlers) {
+  let start = null;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    start = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+    handlers.down?.(e);
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    handlers.move?.(e.clientX - start.x, e.clientY - start.y, e);
+  });
+  const end = (e, cancel) => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const quick = performance.now() - start.t < 600;
+    start = null;
+    if (cancel) return handlers.cancel?.();
+    const ax = Math.abs(dx), ay = Math.abs(dy);
+    if (ax < 10 && ay < 10) handlers.tap?.(e);
+    else if (ax > 50 && ax > ay * 1.5 && quick) handlers.swipeX?.(dx);
+    else if (ay > 60 && ay > ax * 1.5) handlers.swipeY?.(dy);
+    handlers.up?.(dx, dy);
+  };
+  el.addEventListener("pointerup", (e) => end(e, false));
+  el.addEventListener("pointercancel", (e) => end(e, true));
+}
+
+/** Строка списка: касание включает, долгое касание ставит ♥ (★ для станции). */
+function rowPointer(row) {
+  let timer = 0;
+  let held = false;
+  let start = null;
+  row.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse") return;
+    held = false;
+    start = { x: e.clientX, y: e.clientY };
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      held = true;
+      row.classList.add("held");
+      navigator.vibrate?.(25);
+      likeItem(state.view[+row.dataset.index]);
+      setTimeout(() => row.classList.remove("held"), 250);
+    }, 550);
+  });
+  const cancel = () => clearTimeout(timer);
+  row.addEventListener("pointermove", (e) => {
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) cancel();
+  });
+  row.addEventListener("pointerup", cancel);
+  row.addEventListener("pointercancel", cancel);
+  row.addEventListener("contextmenu", (e) => { if (touchMode) e.preventDefault(); });
+  row.addEventListener("click", (e) => {
+    const i = +row.dataset.index;
+    if (held) { held = false; return; }
+    if (e.target.classList.contains("heart") && touchMode) return likeItem(state.view[i]);
+    // Пальцем трек включается одним касанием, мышью — двойным щелчком.
+    if (touchMode) activate(i);
+    else select(i);
+  });
+}
+
+function likeItem(item) {
+  if (!item) return;
+  if (state.tab === "radio") return toggleFavorite(item);
+  toggleLikeTrack(item);
+}
 function renderRows() {
   const list = $("list");
   const top = list.scrollTop;
@@ -386,12 +471,7 @@ function renderRows() {
       row = document.createElement("div");
       row.className = "row";
       row.innerHTML = '<span class="mark"></span><span class="main"></span><span class="info"></span><span class="heart"></span>';
-      // На телефоне трек включается одним касанием, мышью — двойным щелчком.
-      row.addEventListener("click", () => {
-        const i = +row.dataset.index;
-        if (touch.matches) activate(i);
-        else select(i);
-      });
+      rowPointer(row);
       row.addEventListener("dblclick", () => activate(+row.dataset.index));
       pool.push(row);
       list.append(row);
@@ -414,12 +494,16 @@ function fillRow(row, item, i) {
   if (state.tab === "radio") {
     main.textContent = item.name;
     info.textContent = [item.country, item.codec, item.bitrate ? item.bitrate + "k" : ""].filter(Boolean).join("  ");
-    heart.textContent = state.favorites.some((f) => f.id === item.id) ? "★" : "";
+    const fav = state.favorites.some((f) => f.id === item.id);
+    heart.textContent = fav ? "★" : touchMode ? "☆" : "";
+    heart.classList.toggle("can", !fav);
     row.classList.toggle("off", !item.https);
   } else {
     main.textContent = item.artist ? `${item.artist} — ${item.title}` : item.title;
     info.textContent = `${item.ext}  ${item.duration ? clock(item.duration) : "    "}`;
-    heart.textContent = state.likes.has(likeKey(item)) ? "♥" : "";
+    const liked = state.likes.has(likeKey(item));
+    heart.textContent = liked ? "♥" : touchMode ? "♡" : "";
+    heart.classList.toggle("can", !liked);
     row.classList.remove("off");
   }
 }
@@ -607,10 +691,16 @@ function toggleLike() {
   const cur = state.current;
   if (!cur) return;
   if (cur.kind === "radio") return toggleFavorite(cur.station);
-  const key = likeKey(cur.track);
-  if (state.likes.has(key)) state.likes.delete(key);
+  toggleLikeTrack(cur.track);
+}
+
+function toggleLikeTrack(track) {
+  const key = likeKey(track);
+  const had = state.likes.has(key);
+  if (had) state.likes.delete(key);
   else state.likes.add(key);
   store.saveJSON("mt.likes", [...state.likes]);
+  if (touchMode) status(had ? `♡ «${track.title}» убран из любимых` : `♥ «${track.title}» в любимых`, 2000);
   updateNow();
   refresh(true);
 }
@@ -646,6 +736,7 @@ function updateProgress() {
   $("dur").textContent = radioOn ? "эфир" : clock(dur);
   if (!dragging) $("progress").value = isFinite(dur) && dur > 0 ? Math.round((pos / dur) * 1000) : 0;
   $("progress").disabled = radioOn;
+  $("mini-progress").firstChild.style.width = (radioOn ? 0 : isFinite(dur) && dur > 0 ? (pos / dur) * 100 : 0) + "%";
   if ("setPositionState" in (navigator.mediaSession || {}) && isFinite(dur) && dur > 0) {
     try { navigator.mediaSession.setPositionState({ duration: dur, position: Math.min(pos, dur), playbackRate: 1 }); } catch { /* */ }
   }
@@ -659,7 +750,7 @@ function updateNow() {
   $("repeat-btn").classList.toggle("on", state.repeat !== "off");
   $("repeat-btn").textContent = state.repeat === "one" ? "↻1" : "↻";
   let title = "ничего не играет";
-  let artist = "выбери трек справа";
+  let artist = matchMedia("(max-width: 760px)").matches ? "выбери трек в списке" : "выбери трек справа";
   let liked = false;
   if (cur?.kind === "local") {
     title = cur.track.title;
@@ -674,6 +765,11 @@ function updateNow() {
   $("np-artist").textContent = artist;
   $("like-btn").textContent = cur?.kind === "radio" ? (liked ? "★" : "☆") : liked ? "♥" : "♡";
   $("like-btn").classList.toggle("on", liked);
+  $("mini-title").textContent = title;
+  $("mini-artist").textContent = cur ? artist || " " : "коснись трека в списке";
+  $("mini-play").textContent = cur && !paused ? "‖" : "▶";
+  $("mini-like").textContent = $("like-btn").textContent;
+  $("mini-like").classList.toggle("on", liked);
   document.title = cur ? `${title} — mus-term` : "mus-term";
   updateProgress();
   mediaSession(title, artist);
@@ -692,13 +788,15 @@ function setCover(blob, url) {
   coverUrl = blob ? URL.createObjectURL(blob) : null;
   const img = $("cover-img");
   const src = coverUrl || url;
+  const mini = $("mini-img");
   if (src) {
-    img.onload = () => (img.hidden = false);
-    img.onerror = () => (img.hidden = true);
-    img.src = src;
+    img.onload = () => (img.hidden = mini.hidden = false);
+    img.onerror = () => (img.hidden = mini.hidden = true);
+    img.src = mini.src = src;
   } else {
-    img.hidden = true;
+    img.hidden = mini.hidden = true;
     img.removeAttribute("src");
+    mini.removeAttribute("src");
   }
   drawCover();
   mediaSession($("np-title").textContent, $("np-artist").textContent);
@@ -730,6 +828,7 @@ function drawCover() {
   r.addColorStop(1, "rgb(0 0 0 / .35)");
   ctx.fillStyle = r;
   ctx.fillRect(0, 0, w, h);
+  $("mini-art").getContext("2d").drawImage(canvas, 0, 0, 96, 96);
 }
 
 function mediaSession(title, artist) {
@@ -1035,6 +1134,49 @@ $("modes").addEventListener("click", (e) => {
   else if (act === "repeat") cycleRepeat();
   else if (act === "like") toggleLike();
 });
+// Обложка: касание — пауза, свайп влево/вправо — следующий/предыдущий.
+gesture($("cover-box"), {
+  tap: togglePlay,
+  swipeX: (dx) => step(dx < 0 ? 1 : -1),
+});
+
+// Мини-плеер на телефоне и полный плеер поверх списка.
+function openPlayer(open) {
+  document.body.classList.toggle("player-open", open);
+  if (open) history.state?.player || history.pushState({ player: true }, "");
+  else if (history.state?.player) history.back();
+}
+window.addEventListener("popstate", () => document.body.classList.remove("player-open"));
+$("player-close").onclick = () => openPlayer(false);
+$("mini-play").onclick = (e) => { e.stopPropagation(); togglePlay(); };
+$("mini-next").onclick = (e) => { e.stopPropagation(); step(1); };
+$("mini-like").onclick = (e) => { e.stopPropagation(); toggleLike(); };
+gesture($("mini"), {
+  tap: (e) => { if (!e.target.closest("button")) openPlayer(true); },
+  swipeX: (dx) => step(dx < 0 ? 1 : -1),
+  swipeY: (dy) => { if (dy < 0) openPlayer(true); },
+});
+// Полный плеер закрывается движением вниз, как шторка.
+{
+  const player = $("player");
+  let pull = false;
+  gesture(player, {
+    down: (e) => { pull = document.body.classList.contains("player-open") && !e.target.closest("input, #cover-box"); },
+    move: (dx, dy) => {
+      if (!pull || dy <= 0 || Math.abs(dx) > dy) return;
+      player.classList.add("dragging");
+      player.style.transform = `translateY(${dy}px)`;
+    },
+    up: (dx, dy) => {
+      player.classList.remove("dragging");
+      player.style.transform = "";
+      if (pull && dy > 110 && dy > Math.abs(dx)) openPlayer(false);
+      pull = false;
+    },
+    cancel: () => { pull = false; player.classList.remove("dragging"); player.style.transform = ""; },
+  });
+}
+
 $("volume").addEventListener("input", (e) => setVolume(e.target.value / 100));
 let dragging = false;
 $("progress").addEventListener("input", () => { dragging = true; });
@@ -1142,6 +1284,10 @@ window.addEventListener("resize", () => {
 // --- Запуск ---
 
 async function start() {
+  if (matchMedia("(any-pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches) {
+    touchMode = true;
+    document.body.classList.add("touch");
+  }
   measureRow();
   setVolume(state.volume);
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));

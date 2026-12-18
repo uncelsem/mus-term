@@ -285,13 +285,111 @@ body.winamp #footer { border-top: 0; }
 #wa-inner .tabs-mini button { padding: 0; }
 #wa-inner .tabs-mini button.active { text-decoration: underline; }
 
+/* Мини-плеер: только на узком экране */
+#mini { display: none; }
+#player-close { display: none; }
+
+/* Сенсорный экран: крупные цели для пальца */
+body { -webkit-tap-highlight-color: transparent; }
+button, input, .row, #mini, #cover-box { touch-action: manipulation; }
+#cover-box { cursor: pointer; }
+#wa-main, #wa-frame, #cover-box, #mini { touch-action: none; }
+body.player-open #player { touch-action: none; }
+body.touch { --row: 2.9em; }
+body.touch .row { align-items: center; padding: 0 .5em; gap: .8em; }
+body.touch .row .main { line-height: 1.25; }
+body.touch .row .heart { width: 2.6em; height: 100%; display: grid; place-items: center; font-size: 1.15em; }
+body.touch .row .heart.can { color: var(--dim); opacity: .55; }
+body.touch .row.held { background: var(--sel); }
+body.touch .tab, body.touch .tab-right button { min-height: 44px; padding: 0 .5em; }
+body.touch #tabs nav { gap: .3em; }
+body.touch #toolbar { min-height: 46px; }
+body.touch #search { min-height: 40px; font-size: 16px; }
+body.touch #sort-btn { min-height: 44px; }
+body.touch #actions { gap: .4em; }
+body.touch #actions button, body.touch #actions span { min-height: 40px; padding: 0 .7em; border: 1px solid var(--line); border-radius: 20px; display: inline-flex; align-items: center; }
+body.touch #actions span { border-color: transparent; }
+body.touch #controls { gap: .2em; }
+body.touch #controls button { min-width: 52px; min-height: 52px; font-size: 1.15em; }
+body.touch #play-btn { min-width: 64px; min-height: 64px; font-size: 1.6em; border: 1px solid var(--accent); border-radius: 50%; }
+body.touch #modes { gap: .3em; }
+body.touch #modes button { min-width: 46px; min-height: 46px; font-size: 1.2em; }
+body.touch input[type=range] { height: 40px; }
+body.touch input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; }
+body.touch input[type=range]::-moz-range-track { height: 4px; }
+body.touch input[type=range]::-moz-range-progress { height: 4px; }
+body.touch input[type=range]::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -10px; }
+body.touch input[type=range]::-moz-range-thumb { width: 24px; height: 24px; }
+body.touch .dialog .close, body.touch #skin-list button, body.touch #wsz-btn { min-height: 44px; }
+body.touch #empty button { min-height: 44px; padding: 0 .3em; }
+body.touch #footer .hints { display: none; }
+
 /* Телефоны */
 @media (max-width: 760px) {
   body { font-size: 14px; }
-  #main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  #player { border-right: 0; border-bottom: 1px solid var(--line); padding: .6em; gap: .4em; }
-  #cover-box { width: min(46vw, 22vh); }
-  #vis { height: 28px; }
+  #app { grid-template-rows: auto 1fr auto auto; }
+  #main { display: flex; flex-direction: column; }
+  #list-pane { flex: 1; padding-top: 0; }
+  #tabs { padding: 0 .4em; }
+  #footer { padding: .1em .8em; border-top: 0; }
   #footer .hints { display: none; }
-  #controls { gap: 1.2em; font-size: 1.15em; }
+  #footer:has(#status:empty) { display: none; }
+
+  /* Полный плеер открывается поверх списка касанием мини-плеера. */
+  #player {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    background: var(--bg);
+    border: 0;
+    padding: max(3em, env(safe-area-inset-top)) 1.2em max(1.5em, env(safe-area-inset-bottom));
+    gap: 1em;
+    justify-content: space-evenly;
+    transform: translateY(100%);
+    visibility: hidden;
+    transition: transform .25s ease, visibility 0s .25s;
+  }
+  body.player-open #player { transform: none; visibility: visible; transition: transform .25s ease; }
+  #player.dragging { transition: none; }
+  #player-close {
+    display: block;
+    position: absolute;
+    top: max(.3em, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    width: 64px;
+    height: 44px;
+    font-size: 1.6em;
+    line-height: 1;
+    color: var(--dim);
+  }
+  #cover-box { width: min(86vw, 46vh); }
+  #vis { height: 48px; }
+  #now { font-size: 1.15em; width: 100%; }
+  #controls { gap: .2em; font-size: 1.15em; }
+  #modes { flex-wrap: wrap; justify-content: center; }
+  #progress-row { width: 100%; }
+
+  #mini {
+    display: grid;
+    grid-template-columns: 44px 1fr auto auto auto;
+    align-items: center;
+    gap: .5em;
+    position: relative;
+    padding: .45em .5em calc(.45em + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+    user-select: none;
+    cursor: pointer;
+  }
+  body.winamp #mini { display: none; }
+  #mini-progress { position: absolute; left: 0; right: 0; top: -1px; height: 2px; }
+  #mini-progress div { height: 100%; width: 0; background: var(--accent); }
+  #mini-art, #mini-img { grid-column: 1; grid-row: 1; width: 44px; height: 44px; border-radius: 3px; object-fit: cover; }
+  #mini-text { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+  #mini-text b, #mini-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #mini-text span { color: var(--dim); font-size: .9em; }
+  #mini button { min-width: 44px; min-height: 44px; font-size: 1.2em; padding: 0; }
+  #mini-play { color: var(--accent); }
+  #mini-like.on { color: #ff5c8a; }
 }

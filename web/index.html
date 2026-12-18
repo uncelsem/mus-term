@@ -27,7 +27,8 @@
 
   <main id="main">
     <section id="player" aria-label="Плеер">
-      <div id="cover-box">
+      <button id="player-close" title="Свернуть" aria-label="Свернуть плеер">⌄</button>
+      <div id="cover-box" title="Касание — пауза, свайп — другой трек">
         <canvas id="cover-art" width="512" height="512" aria-hidden="true"></canvas>
         <img id="cover-img" alt="" hidden>
       </div>
@@ -79,6 +80,16 @@
     </section>
   </main>
 
+  <div id="mini" aria-label="Мини-плеер">
+    <div id="mini-progress"><div></div></div>
+    <canvas id="mini-art" width="96" height="96" aria-hidden="true"></canvas>
+    <img id="mini-img" alt="" hidden>
+    <div id="mini-text"><b id="mini-title">ничего не играет</b><span id="mini-artist">выбери трек</span></div>
+    <button id="mini-like" aria-label="Нравится">♡</button>
+    <button id="mini-play" aria-label="Пауза">▶</button>
+    <button id="mini-next" aria-label="Следующий">▶|</button>
+  </div>
+
   <footer id="footer">
     <span class="hints">
       <b>space</b> пауза <b>←/→</b> ±10с <b>n/p</b> трек <b>/</b> поиск <b>l</b> ♥ <b>o</b> папка <b>t</b> скин <b>?</b> справка
@@ -104,6 +115,7 @@
       <tr><td>o</td><td>открыть папку с музыкой</td></tr>
       <tr><td>t</td><td>следующий скин</td></tr>
     </table>
+    <p><b>Пальцем:</b> касание трека — включить, долгое касание или ♡ справа — в любимые (у радио ★ в избранное). Обложка: касание — пауза, свайп влево/вправо — следующий/предыдущий трек. На телефоне плеер внизу: коснись или потяни вверх, чтобы открыть, вниз — свернуть.</p>
     <p>Скин Winamp (<code>.wsz</code>) — перетащи файл в окно или выбери его в меню скинов. Папку с музыкой и отдельные файлы тоже можно перетащить.</p>
     <p class="dim">YouTube Music и SoundCloud браузер напрямую не пускает — они есть в <a href="https://github.com/uncelsem/mus-term#установка" target="_blank" rel="noopener">приложении и терминальной версии</a>.</p>
     <button class="close">закрыть</button>
