@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>mus-term</title>
+<meta name="description" content="mus-term в браузере: своя музыка, интернет-радио и скины Winamp — без установки.">
+<meta name="theme-color" content="#1c1b22">
+<link rel="icon" href="favicon.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="tabs">
+    <nav>
+      <button class="tab" data-tab="local"><u>1</u> локальные</button>
+      <button class="tab" data-tab="radio"><u>2</u> радио</button>
+      <button class="tab" data-tab="liked"><u>3</u> ♥ любимые</button>
+    </nav>
+    <div class="tab-right">
+      <button id="skin-btn" title="Скин (t)"><u>t</u> скин</button>
+      <button id="help-btn" title="Справка (?)"><u>?</u></button>
+    </div>
+  </header>
+
+  <main id="main">
+    <section id="player" aria-label="Плеер">
+      <button id="player-close" title="Свернуть" aria-label="Свернуть плеер">⌄</button>
+      <div id="cover-box" title="Касание — пауза, свайп — другой трек">
+        <canvas id="cover-art" width="512" height="512" aria-hidden="true"></canvas>
+        <img id="cover-img" alt="" hidden>
+      </div>
+      <canvas id="vis" width="600" height="80" aria-hidden="true"></canvas>
+      <div id="now">
+        <div id="np-title">ничего не играет</div>
+        <div id="np-artist">выбери трек справа</div>
+      </div>
+      <div id="controls">
+        <button data-act="back" title="−10 с (←)">-10</button>
+        <button data-act="prev" title="Предыдущий (p)">|◀</button>
+        <button data-act="play" id="play-btn" title="Пауза (пробел)">▶</button>
+        <button data-act="next" title="Следующий (n)">▶|</button>
+        <button data-act="fwd" title="+10 с (→)">+10</button>
+      </div>
+      <div id="modes">
+        <button data-act="shuffle" id="shuffle-btn" title="Перемешать (s)">⇄</button>
+        <button data-act="repeat" id="repeat-btn" title="Повтор (r)">↻</button>
+        <button data-act="like" id="like-btn" title="Нравится (l)">♡</button>
+        <span id="vol-label">◀)) 85%</span>
+        <input id="volume" type="range" min="0" max="100" value="85" aria-label="Громкость">
+      </div>
+      <div id="progress-row">
+        <span id="pos">0:00</span>
+        <input id="progress" type="range" min="0" max="1000" value="0" aria-label="Перемотка">
+        <span id="dur">0:00</span>
+      </div>
+    </section>
+
+    <section id="desk" hidden aria-label="Winamp">
+      <canvas id="wa-main" width="275" height="116"></canvas>
+      <canvas id="wa-backdrop" width="275" height="87"></canvas>
+      <div id="wa-playlist">
+        <canvas id="wa-frame"></canvas>
+        <div id="wa-inner"></div>
+      </div>
+    </section>
+
+    <section id="list-pane" aria-label="Список">
+      <div id="toolbar">
+        <input id="search" type="search" placeholder="/ поиск в списке..." autocomplete="off" spellcheck="false">
+        <button id="sort-btn" title="Сортировка">сорт: артист ↑</button>
+      </div>
+      <div id="actions"></div>
+      <div id="list" tabindex="0" role="listbox" aria-label="Треки">
+        <div id="list-spacer"></div>
+      </div>
+      <div id="empty"></div>
+    </section>
+  </main>
+
+  <div id="mini" aria-label="Мини-плеер">
+    <div id="mini-progress"><div></div></div>
+    <canvas id="mini-art" width="96" height="96" aria-hidden="true"></canvas>
+    <img id="mini-img" alt="" hidden>
+    <div id="mini-text"><b id="mini-title">ничего не играет</b><span id="mini-artist">выбери трек</span></div>
+    <button id="mini-like" aria-label="Нравится">♡</button>
+    <button id="mini-play" aria-label="Пауза">▶</button>
+    <button id="mini-next" aria-label="Следующий">▶|</button>
+  </div>
+
+  <footer id="footer">
+    <span class="hints">
+      <b>space</b> пауза <b>←/→</b> ±10с <b>n/p</b> трек <b>/</b> поиск <b>l</b> ♥ <b>o</b> папка <b>t</b> скин <b>?</b> справка
+    </span>
+    <span id="status"></span>
+  </footer>
+</div>
+
+<div id="help" class="modal" hidden>
+  <div class="dialog">
+    <h2>mus-term в браузере</h2>
+    <p>Тот же плеер, что и в терминале, но ничего не нужно скачивать. Музыка с компьютера не загружается в интернет: браузер играет её прямо из папки.</p>
+    <table>
+      <tr><td>пробел</td><td>пауза / играть</td></tr>
+      <tr><td>← →</td><td>перемотка на 10 секунд</td></tr>
+      <tr><td>n / p</td><td>следующий / предыдущий трек</td></tr>
+      <tr><td>↑ ↓ Enter</td><td>выбрать и включить трек</td></tr>
+      <tr><td>+ −</td><td>громкость</td></tr>
+      <tr><td>s / r</td><td>перемешать / повтор</td></tr>
+      <tr><td>l</td><td>♥ любимый трек</td></tr>
+      <tr><td>/</td><td>поиск, Esc — выйти из поиска</td></tr>
+      <tr><td>1 2 3</td><td>локальные, радио, любимые</td></tr>
+      <tr><td>o</td><td>открыть папку с музыкой</td></tr>
+      <tr><td>t</td><td>следующий скин</td></tr>
+    </table>
+    <p><b>Пальцем:</b> касание трека — включить, долгое касание или ♡ справа — в любимые (у радио ★ в избранное). Обложка: касание — пауза, свайп влево/вправо — следующий/предыдущий трек. На телефоне плеер внизу: коснись или потяни вверх, чтобы открыть, вниз — свернуть.</p>
+    <p>Скин Winamp (<code>.wsz</code>) — перетащи файл в окно или выбери его в меню скинов. Папку с музыкой и отдельные файлы тоже можно перетащить.</p>
+    <p class="dim">YouTube Music и SoundCloud браузер напрямую не пускает — они есть в <a href="https://github.com/uncelsem/mus-term#установка" target="_blank" rel="noopener">приложении и терминальной версии</a>.</p>
+    <button class="close">закрыть</button>
+  </div>
+</div>
+
+<div id="skins" class="modal" hidden>
+  <div class="dialog">
+    <h2>Скин</h2>
+    <div id="skin-list"></div>
+    <p><button id="wsz-btn">Загрузить скин Winamp (.wsz)…</button></p>
+    <p class="dim">Скины Winamp 2 ищи на skins.webamp.org или winampheritage.com, файл можно просто перетащить в окно.</p>
+    <button class="close">закрыть</button>
+  </div>
+</div>
+
+<input id="file-input" type="file" accept="audio/*,.mp3,.flac,.ogg,.opus,.m4a,.aac,.wav,.webm" multiple hidden>
+<input id="dir-input" type="file" webkitdirectory multiple hidden>
+<input id="wsz-input" type="file" accept=".wsz,.zip" hidden>
+<audio id="audio-local" preload="metadata"></audio>
+<audio id="audio-radio" preload="none"></audio>
+<div id="drop" hidden>Отпусти, чтобы добавить</div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
