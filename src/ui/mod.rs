@@ -480,6 +480,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
         Line::from("  s / shift+s       сменить сортировку / направление"),
         Line::from("  z / r             перемешивание / повтор"),
         Line::from("  x                 плавный переход: выкл / 3 / 6 / 10 с"),
+        Line::from("  w                 радио по треку: после него похожие, без конца"),
         Line::from(
             "  t                 скин: Терминал / Классика / Оранж / Неон / Бумага / Моно / свои",
         ),

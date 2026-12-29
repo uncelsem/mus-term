@@ -246,6 +246,18 @@ fn best_match<'a>(wanted: &YtTrackItem, candidates: &'a [YtTrackItem]) -> Option
         .map(|(_, candidate)| candidate)
 }
 
+/// Трек YouTube Music, от которого строить радио: та же песня, а если её нет — песня того же исполнителя.
+pub(crate) fn radio_seed<'a>(
+    wanted: &YtTrackItem,
+    candidates: &'a [YtTrackItem],
+) -> Option<&'a YtTrackItem> {
+    best_match(wanted, candidates).or_else(|| {
+        candidates
+            .iter()
+            .find(|candidate| overlap(&wanted.artist, &candidate.artist) >= 0.5)
+    })
+}
+
 fn resolve_in(
     item: &YtTrackItem,
     dir: &Path,

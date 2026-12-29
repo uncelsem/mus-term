@@ -146,6 +146,13 @@ impl ScState {
         self.wave_seed = None;
     }
 
+    /// Радио по треку: прежняя волна отменяется, но если очередь уже кончилась, новая заиграет сразу.
+    pub(crate) fn restart_wave(&mut self) {
+        let waiting = self.wave_waiting;
+        self.reset_wave();
+        self.wave_waiting = waiting;
+    }
+
     pub fn heart(&self, id: &str) -> Heart {
         if self.saving.contains(id) {
             Heart::Saving
@@ -579,7 +586,7 @@ impl App {
 
     /// Когда в очереди SoundCloud играет последний трек, заранее просим похожие.
     pub(super) fn prefetch_soundcloud_wave(&mut self) {
-        if self.config.repeat != RepeatMode::Off
+        if (self.config.repeat != RepeatMode::Off && !self.queue.is_mix)
             || self.queue.remaining() > 0
             || self.soundcloud.wave.is_some()
         {
