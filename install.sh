@@ -221,8 +221,15 @@ case ":${PATH}:" in
         if [ "$OS" = "Darwin" ] && [ ! -f "$HOME/.zshrc" ]; then
             touch "$HOME/.zshrc"
         fi
-        for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-            if [ -f "$rc" ] && ! grep -qs '.local/bin' "$rc"; then
+        # Without an rc file there is nowhere to add PATH: create the one for the login shell.
+        case "${SHELL:-}" in
+            */bash) [ -f "$HOME/.bashrc" ] || touch "$HOME/.bashrc" ;;
+            */zsh) [ -f "$HOME/.zshrc" ] || touch "$HOME/.zshrc" ;;
+        esac
+        # Look for a real PATH assignment: a comment or a condition that mentions
+        # .local/bin does not put the folder on PATH.
+        for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
+            if [ -f "$rc" ] && ! grep -qsE '^[^#]*PATH=.*\.local/bin' "$rc"; then
                 printf '\n# Added by mus-term installer\n%s\n' "$LINE" >> "$rc"
                 echo "Added ~/.local/bin to PATH in $rc"
             fi
@@ -230,7 +237,13 @@ case ":${PATH}:" in
         if [ -d "$HOME/.config/fish" ] && command -v fish >/dev/null 2>&1; then
             fish -c 'fish_add_path -U ~/.local/bin' >/dev/null 2>&1 || true
         fi
-        echo "Open a new terminal and run: music"
-        echo "(or right now: ${BIN_PATH})"
+        echo ""
+        echo "This terminal still has the old PATH. Run this once, then: music"
+        case "${SHELL:-}" in
+            */zsh) echo "    source ~/.zshrc" ;;
+            */fish) echo "    exec fish" ;;
+            *) echo "    source ~/.bashrc" ;;
+        esac
+        echo "(new terminals will find music by themselves; or run it right now: ${BIN_PATH})"
         ;;
 esac
