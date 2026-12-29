@@ -465,6 +465,37 @@ jobs:
             release-assets/music-android-armv7
             release-assets/mus-term.apk
 
+  build-psp:
+    name: PSP (EBOOT.PBP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned nightly toolchain
+        working-directory: psp
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: psp
+          key: psp
+      - name: Install cargo-psp
+        run: cargo install cargo-psp --version 0.2.10 --locked
+      - name: Test on the host
+        working-directory: psp
+        run: cargo test --release --locked
+      - name: Build EBOOT.PBP
+        working-directory: psp
+        run: |
+          cargo psp --release --locked
+          dir=../release-assets/psp/PSP/GAME/mus-term
+          mkdir -p "$dir"
+          cp target/mipsel-sony-psp/release/mus-term-psp.EBOOT.PBP "$dir/EBOOT.PBP"
+          cp README.md "$dir/README.md"
+          cd ../release-assets/psp && zip -r ../mus-term-psp.zip PSP
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mus-term-psp
+          path: release-assets/mus-term-psp.zip
+
   release:
     name: Publish GitHub Release
     # Every push to main (and every v* tag) publishes a release, so the install
@@ -478,7 +509,7 @@ jobs:
       && needs.build-linux-x64.result == 'success'
       && needs.build-linux-arm64.result == 'success'
       && needs.build-windows-x64.result == 'success'
-    needs: [build-linux-x64, build-linux-arm64, build-linux-32bit, build-linux-static, build-freebsd, build-macos, build-windows-x64, build-android, build-windows-app, build-macos-app, build-linux-app]
+    needs: [build-linux-x64, build-linux-arm64, build-linux-32bit, build-linux-static, build-freebsd, build-macos, build-windows-x64, build-android, build-windows-app, build-macos-app, build-linux-app, build-psp]
     runs-on: ubuntu-latest
     concurrency:
       group: release
@@ -537,3 +568,4 @@ jobs:
             artifacts/music-linux-i586-static
             artifacts/music-linux-aarch64-static
             artifacts/music-freebsd-x86_64
+            artifacts/mus-term-psp.zip

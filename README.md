@@ -52,6 +52,10 @@ irm https://raw.githubusercontent.com/uncelsem/mus-term/main/install.ps1 | iex
 
 Windows с включённым Smart App Control может не пустить неподписанное приложение — тогда пользуйся терминальной версией.
 
+### PSP
+
+Для PSP с кастомной прошивкой есть своя версия: [`mus-term-psp.zip`](https://github.com/uncelsem/mus-term/releases/latest/download/mus-term-psp.zip). Распакуй архив в корень карты памяти, положи MP3 в папку `MUSIC` и запускай mus-term из меню игр. Тот же вид, что в терминале: обложки, вкладки «папки» и «любимые», перемешивание, темы. Кнопки и подробности — в [psp/README.md](psp/README.md). YouTube, SoundCloud и радио на PSP нет: только музыка с карты памяти.
+
 <details>
 <summary>Другие способы: wget, CMD, пакет для Arch, сборка из исходников</summary>
 

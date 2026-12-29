@@ -1,0 +1,6 @@
+# Сборка для PSP идёт через -Zbuild-std: нужен nightly. Дата закреплена,
+# потому что новые nightly иногда ломают крейт psp.
+[toolchain]
+channel = "nightly-2026-12-28"
+components = ["rust-src"]
+profile = "minimal"
